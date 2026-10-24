@@ -44,3 +44,9 @@ API 계약의 미지정 category 별도 count는 JSON 필드명이 없고, 기�
 - items를 WishlistItemDto 직접 배열로 고정하고 unassignedCategoryCount·facet key 생략/정렬, 완전한 JSON 예시와 code/details 표를 추가했다. 전체 선택 존재 검사를 충돌 검사보다 먼저 수행하고 item 충돌 전반의 ID/version 응답을 통일했다.
 
 이번 수정은 문서 계약·검증 계획 변경이다. 위 테스트는 아직 구현하거나 실행하지 않았으며, 코드 결함이 해결됐다는 의미가 아니다.
+
+## 수정본 재검토
+
+수정된 세 문서를 다시 대조하여 위 네 항목이 설계·실행 계획·공개 API에 함께 반영됐음을 확인했다. 삭제 receipt 우선 조회, 단계별 분석 상태 전이, 영향 페이지 경계, 응답 및 오류 형식 사이에 추가로 구현을 막을 정합성 문제는 발견하지 못했다.
+
+Worker 기대 동작은 기존 claim/finish/reconciler와 후보 guard 코드, 응답 예시는 WishlistItemDto·ApiJson 및 공개 taxonomy와 대조했다. 문서 검토 기준으로 구현을 진행할 수 있으며, 실제 transaction·경합·직렬화의 보장은 계획된 테스트 실행으로 확인해야 한다. 이번 재검토에서도 실행 테스트는 수행하지 않았다.

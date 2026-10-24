@@ -74,3 +74,11 @@
 - 목적 삭제는 review를 확정하지 않는다. AI 목적 때문에 PENDING이던 상품은 category가 AI이면 검토 대기로 남는다.
 - 목적 삭제의 목적 잠금은 삭제 대상 하나뿐이다(영향 상품은 모두 그 목적 소속). `PurposeRepository.find`는 receipt가 없을 때만 부른다.
 - 경합 재현용 test seam `CandidateMoveService(afterItemLock)`을 추가했다. 기본값은 no-op이다.
+
+## PR #24 재검토
+
+- 검토 head는 `fd3cf8200c5f7558d10a50aa02666dda66caf8d4`, 대상은 develop과의 merge-base `dcee4d5` 이후 38개 파일이다. develop의 이후 client 변경은 PR diff에 포함하지 않았다.
+- 독립 코드 리뷰에서 설계/API 대비 수정이 필요한 구체적 결함은 발견하지 못했다. SQL·원자 이동·owner 격리·잠금 순서·receipt replay·HTTP parser/cursor·migration 및 Worker 연계를 확인했다.
+- JDK 17과 실제 PostgreSQL/Testcontainers로 `./gradlew test --tests 'app.candidates.*' --tests 'app.http.Candidate*' --tests 'app.DatabaseMigrationTest' --rerun-tasks`를 재실행했다. `BUILD SUCCESSFUL`, JUnit XML 합계 **50개 통과·실패 0·오류 0·skip 0**이다(서비스/경합 24, HTTP/parser 13, migration 13).
+- 이번 재검토에서는 전체 608개 회귀와 opt-in 외부 검증을 다시 실행하지 않았다. GitHub 조회 시 등록된 CI check는 없었다.
+- B10 archive snapshot 통합과 B11 대량 삭제 잠금 시간/receipt 증가량 관측은 기존 인계 범위로 유지한다. 서버 코드는 변경하지 않았다.
