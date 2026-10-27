@@ -230,6 +230,8 @@ PUR-05 → PUR-06. 상품은 유지하고 목적 연결만 사용자 해제로 �
 
 B8의 연결/삭제 보호와 B9의 중복 판단 모델을 재사용한다. 공개 단위는 하위 묶음별로 나누며 생성만 배포해 복원/삭제를 약속한 상태로 제품 완료 처리하지 않는다.
 
+**구현 상태:** B10a ARC-01~05, B10b ARC-06, B10c ARC-07~09와 V24를 하위 묶음별로 구현했다. [제품 정책](../../history/product-planning/mvp/decisions/b10-archive-lifecycle-policy-2026-10-27.md), [spec](../../superpowers/specs/2026-10-27-b10-archive-lifecycle-design.md), [계획](../../superpowers/plans/2026-10-27-b10-archive-lifecycle.md), [계약](archive-lifecycle-api.md), [구현 이력](../../history/architecture/server/b10-archive-lifecycle-implementation-2026-10-27.md)에 통과 조건별 테스트와 C11/B11 인계를 기록했다. 클라이언트 연결(C11)과 실제 클라우드·부하 하의 검증(B11)의 완료를 뜻하지 않는다.
+
 ### B10a: 종료 확인·전체 snapshot·조회
 
 ARC-01 → ARC-02 → ARC-03 → ARC-04 → ARC-05. 먼저 snapshot/참조 보존·구매 optional·후보 상태·정렬을 확정한다. 확인 token은 전체 후보를 나타내며 읽은 page만 대상으로 삼지 않는다.
@@ -288,8 +290,8 @@ ARC-07 → ARC-08 → ARC-09. 현재 참조 상태와 복원 정책을 preview/�
 | 후보 filter·선택 유지·분석 상태·bulk 상한 | B8a | 추가 가능 item 상태, 이동 원자성, 최대 요청 크기 |
 | impact token·DELETE 전달 형식·신규 key retention | B2 생성 및 B8 삭제 전, B9/B10 재확인 | 생성 key 정책은 B2부터, 최종 삭제 검증은 B8부터. 기존 ITEM-05는 별도 계약 유지 |
 | 다중 중복 후보·다른 판매처 식별 | B9 | 정확한 지원 범위와 사용자 판단 단위 |
-| archive 입력/정렬·snapshot·분석 상태 | B10a | 제목 제한·후보 순서·원래 목적 정보·전체 후보 |
-| 복원 예외·삭제 데이터 보존 범위 | B10c | 삭제 category·취소 작업·원래 목적명·원본 item 처리 |
+| archive 입력/정렬·snapshot·분석 상태 | B10a (**해결**) | [B10 결정](../../history/product-planning/mvp/decisions/b10-archive-lifecycle-policy-2026-10-27.md): 제목은 목적 이름 규칙, 구매 맨앞+createdAt DESC, 분석 중 후보는 job 취소 후 FAILED_RETRYABLE, 후보 500개 상한 |
+| 복원 예외·삭제 데이터 보존 범위 | B10c (**해결**) | [B10 결정](../../history/product-planning/mvp/decisions/b10-archive-lifecycle-policy-2026-10-27.md): 삭제 custom category 재지정, 취소 job 미재활성화, 원래 목적명 복원, ACTIVE 30개면 거절, 기록 삭제 시 상품·목적 DELETED |
 | Share Extension 직접 전송 | client 연동 전, 늦어도 B11 | ITEM-01 계약은 B1에서 구현. local-only/직접 전송 문구·시점은 별도 |
 
 결정이 막히면 영향 없는 선행 작업을 진행할 수 있지만, 해당 결정을 사용하는 묶음은 완료로 넘기지 않는다. 정책 변경 때문에 순서를 바꿀 때는 의존성·API 배정·후속 검증 표를 함께 수정한다.

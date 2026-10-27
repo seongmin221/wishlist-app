@@ -249,4 +249,4 @@ X-Request-ID: 00000000-0000-0000-0000-000000000004
 
 ### 후속 경계
 
-B8 category 삭제 영향은 표시 count를 재사용하지 않고 이름 누락을 포함한 ACTIVE 전체를 센다. B10 purpose archive 이후 ARCHIVED 목적에 연결된 ACTIVE 상품은 현재 purposeId404/미지정NULL 목록 양쪽에서 빠질 수 있으므로 archive 상태 전환과 조회 predicate를 함께 갱신한다. B4는 edit/review/delete/retry/archive mutation, polling·push·search·전역sync를 추가하지 않는다.
+B8 category 삭제 영향은 표시 count를 재사용하지 않고 이름 누락을 포함한 ACTIVE 전체를 센다. B10 archive는 목적과 전체 후보를 한 transaction으로 ARCHIVED 전환하고 AI·편집·이동은 ACTIVE 목적만 연결하므로 ARCHIVED 목적에 연결된 ACTIVE 상품은 생기지 않는다. 그래서 조회 predicate는 바꾸지 않았다(B10 `ArchivedItemGuardTest`). B4는 edit/review/delete/retry/archive mutation, polling·push·search·전역sync를 추가하지 않는다.

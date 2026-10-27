@@ -57,7 +57,7 @@ category는 soft-delete하고 ACTIVE 참조 상품의 custom 참조/category_sou
 
 목적은 DELETED로 전환하고 상품은 보존한다. purpose_id=null·purpose_source=USER·item version +1, membershipVersion은 제거 상품별 +1. review/category는 보존하며 AI가 삭제 목적이나 대체 목적을 자동 연결하지 못한다. 제거만으로 활동 시각을 바꾸지 않는다.
 
-모든 신규 성공 receipt는 계정 수명 동안 보존한다. archived snapshot 통합 검증은 B10이다. 기존 ITEM-05의 version 없는 삭제 계약은 바뀌지 않는다.
+모든 신규 성공 receipt는 계정 수명 동안 보존한다. archived 상품의 비영향과 snapshot 독립성은 B10에서 종합 검증했다. 기존 ITEM-05의 version 없는 삭제 계약은 바뀌지 않는다.
 
 ## 삭제와 후속 분석의 구분
 

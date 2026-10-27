@@ -24,7 +24,7 @@
 | PROCESSING | `AWAITING_ANALYSIS` | 근거가 하나라도 있음 | `[]` |
 | canonical이 있는 READY / PARTIAL | (보이지 않음) | SOURCE_URL만 있음. 추출 뒤 다른 상품으로 확인됐다 | — |
 
-`bases`는 분석 finish(재시도 소진 포함)에서만 다시 계산한다. 판단한 쌍(DECIDED)은 재분석 뒤에도 바뀌지 않으며 다시 묻지 않는다. 근거가 사라진 OPEN 쌍은 WITHDRAWN이 되고, 다시 생기면 OPEN으로 돌아간다. 둘 중 한 상품이 ACTIVE가 아니면 행은 남지만 보이지 않는다.
+`bases`는 분석 finish(재시도 소진 포함)에서만 다시 계산한다. 판단한 쌍(DECIDED)은 재분석 뒤에도 바뀌지 않으며 다시 묻지 않는다. 근거가 사라진 OPEN 쌍은 WITHDRAWN이 되고, 다시 생기면 OPEN으로 돌아간다. 둘 중 한 상품이 ACTIVE가 아니면 행은 남지만 보이지 않는다. 예외로 B10 전체 복원(ARC-08)은 되살린 상품마다 같은 재계산을 한 번 실행한다. 그래서 아카이브 중 바뀐 근거가 갱신되고, 그사이 저장된 상품과의 쌍이 열리며, 더는 관계없는 OPEN 쌍은 WITHDRAWN이 된다([B10 결정](../../history/product-planning/mvp/decisions/b10-archive-lifecycle-policy-2026-10-27.md) 9).
 
 ## 상품 표현의 후보 수
 
