@@ -17,9 +17,10 @@ import app.wishlist.shared.model.WishlistItem
  *   ("다른 곳에서 바뀐 내용을 불러왔어요. 확인한 뒤 다시 저장해 주세요"). Saving again sends the new version.
  * - [PHOTO_FAILED]: save was pressed while the picked photo had failed to upload ("사진을 올리지 못했어요").
  * - [REANALYZE_LIMITED]: 429 `WISHLIST_ITEM_REANALYSIS_RATE_LIMITED`; [ItemDetailState.noticeError] has `retryAfterSeconds`.
- * - [ACTION_FAILED]: delete, its impact lookup or reanalysis failed.
+ * - [REANALYZE_FAILED]: `다시 분석` did not start (any other failure).
+ * - [ACTION_FAILED]: delete or its impact lookup failed.
  */
-enum class DetailNoticeKind { SAVE_FAILED, CHANGED_ELSEWHERE, PHOTO_FAILED, REANALYZE_LIMITED, ACTION_FAILED }
+enum class DetailNoticeKind { SAVE_FAILED, CHANGED_ELSEWHERE, PHOTO_FAILED, REANALYZE_LIMITED, REANALYZE_FAILED, ACTION_FAILED }
 
 /** [LOADING_IMPACT]: ITEM-03 is read for the impact; [CONFIRM]: the dialog asks; [DELETING]: ITEM-05 is on the way. */
 enum class DeletePhase { LOADING_IMPACT, CONFIRM, DELETING }

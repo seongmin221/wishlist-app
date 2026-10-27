@@ -42,7 +42,10 @@ import app.wishlist.shared.repository.HomeKind
 import app.wishlist.shared.repository.HomeRepository
 import app.wishlist.shared.repository.SnapshotItemMutationRepository
 import app.wishlist.shared.repository.homeItem
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -603,6 +606,7 @@ class HomeFlowSavingTest {
     private val photo = PhotoBytes(JpegFixtures.jpeg(width = 8, height = 6))
     private var seq = 0
     private var keys = 0
+    private var uploadsCancelled = 0
 
     private fun key(n: Int) = "00000000-0000-4000-8000-" + n.toString().padStart(12, '0')
     private fun ready(id: String) = MediaAsset(id, MediaStatus.READY, 100, 8, 6, null, "https://media.example/$id")
@@ -615,8 +619,14 @@ class HomeFlowSavingTest {
 
     private fun TestScope.presenter() = HomeFlowPresenter(
         home, session, StandardTestDispatcher(testScheduler),
-        items = gets, mutations = mutations, uploadPhoto = { _, snapshot -> uploads.next(snapshot) },
+        items = gets, mutations = mutations,
+        uploadPhoto = { _, snapshot ->
+            try { uploads.next(snapshot) } catch (e: CancellationException) { uploadsCancelled++; throw e }
+        },
         ids = IdGenerator { key(++keys) },
+        // Stands in for the runtime's scope: decisions outlive the Presenter (not backgroundScope, which
+        // advanceUntilIdle does not run).
+        decisions = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler)),
     )
 
     private val HomeFlowPresenter.ids get() = state.value.let { s -> listOfNotNull(s.current?.item?.id) + s.upcoming.map { it.item.id } }
@@ -874,9 +884,9 @@ class HomeFlowSavingTest {
     }
 
     @Test
-    fun restartCarriesDecisionsInFlight() = runTest {
+    fun restartIsIgnoredWhileDecisionsAreInFlight() = runTest {
         signIn()
-        val items = place(3)
+        val items = place(2)
         val p = presenter()
         p.start(REVIEW, null)
         advanceUntilIdle()
@@ -887,14 +897,108 @@ class HomeFlowSavingTest {
         advanceUntilIdle()
         p.restart()
         advanceUntilIdle()
-        // The skipped card is back; the one on its way stays out and still counts as handled.
-        assertEquals(listOf(items[0], items[2]), p.ids)
-        assertEquals(2 to 3, p.counter)
-        assertEquals(0, p.state.value.skipped)
+        assertEquals(HomeFlowPhase.LOADING, p.state.value.phase)
+        assertEquals(1, p.state.value.skipped)
+        assertEquals(1, home.calls.size)
         holding.complete(Unit)
         advanceUntilIdle()
-        assertEquals(1, p.state.value.confirmed)
+        assertEquals(HomeFlowPhase.DONE, p.state.value.phase)
+        p.restart() // the summary: now it reads the first page again
+        advanceUntilIdle()
+        assertEquals(listOf(items[0]), p.ids)
+        assertEquals(1 to 1, p.counter)
+        assertEquals(0, p.state.value.skipped)
+        p.close()
+    }
+
+    /** Ruling ⚠️1: a thrown card's ITEM-08 is not cancelled when the screen closes. */
+    @Test
+    fun aThrowOutlivesTheClosedScreen() = runTest {
+        signIn()
+        val items = place(2)
+        val p = presenter()
+        p.start(REVIEW, null)
+        advanceUntilIdle()
+        val holding = mutations.hold()
+        p.confirm()
+        advanceUntilIdle()
+        p.close()
+        holding.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(ReviewStatus.CONFIRMED, store.get(items[0]).successValue().reviewStatus)
+        assertEquals(listOf(items[1]), store.homeGroup(REVIEW, null, 20).successValue().items.map { it.id })
+        // Nothing is re-read or published for a closed screen.
+        assertTrue(gets.calls.isEmpty())
+    }
+
+    @Test
+    fun aFailureWhileAnotherDecisionIsInFlightThenThatOneLands() = runTest {
+        signIn()
+        val items = place(3)
+        val p = presenter()
+        p.start(REVIEW, null)
+        advanceUntilIdle()
+        mutations.script("ITEM-08", failure(ErrorKind.NETWORK))
+        val a = mutations.hold()
+        val b = mutations.hold()
+        p.confirm(); advanceUntilIdle()
+        p.confirm(); advanceUntilIdle()
+        assertEquals(3 to 3, p.counter)
+        a.complete(Unit); advanceUntilIdle()
+        assertEquals(listOf(items[0], items[2]), p.ids)
         assertEquals(2 to 3, p.counter)
+        assertEquals(FlowNotice.SAVE_FAILED, p.state.value.notice)
+        b.complete(Unit); advanceUntilIdle()
+        assertEquals(listOf(items[0], items[2]), p.ids)
+        assertEquals(2 to 3, p.counter)
+        assertEquals(1, p.state.value.confirmed)
+        p.close()
+    }
+
+    @Test
+    fun aFailureWhileAnotherDecisionIsInFlightThenThatOneFailsToo() = runTest {
+        signIn()
+        val items = place(3)
+        val p = presenter()
+        p.start(REVIEW, null)
+        advanceUntilIdle()
+        mutations.script("ITEM-08", failure(ErrorKind.NETWORK))
+        mutations.script("ITEM-08", failure(ErrorKind.SERVER))
+        val a = mutations.hold()
+        val b = mutations.hold()
+        p.confirm(); advanceUntilIdle()
+        p.confirm(); advanceUntilIdle()
+        a.complete(Unit); advanceUntilIdle()
+        b.complete(Unit); advanceUntilIdle()
+        // The latest failure is in front; both are left to do again.
+        assertEquals(listOf(items[1], items[0], items[2]), p.ids)
+        assertEquals(1 to 3, p.counter)
+        assertEquals(0, p.state.value.passed)
+        assertEquals(ClientError(ErrorKind.SERVER), p.state.value.noticeError)
+        p.foreground(); advanceUntilIdle()
+        assertEquals(listOf(items[1], items[0], items[2]), p.ids)
+        assertEquals(1 to 3, p.counter)
+        p.close()
+    }
+
+    @Test
+    fun aReviewConflictWhoseReReadFailsComesBackAsItWas() = runTest {
+        signIn()
+        val items = place(2)
+        val p = presenter()
+        p.start(REVIEW, null)
+        advanceUntilIdle()
+        store.editItem(items[0], 1, ItemEdit(brand = Change.Set("다른 곳 브랜드"))).successValue()
+        store.failNext(ApiId.ITEM_03, ClientError(ErrorKind.NETWORK))
+        p.confirm()
+        advanceUntilIdle()
+        val s = p.state.value
+        assertEquals(items, p.ids)
+        assertEquals(1, s.current?.item?.version)
+        assertEquals(FlowNotice.SAVE_FAILED, s.notice)
+        assertEquals("WISHLIST_ITEM_VERSION_CONFLICT", s.noticeError?.code)
+        assertEquals(1 to 2, p.counter)
+        assertEquals(listOf(items[0]), gets.calls)
         p.close()
     }
 
@@ -1092,6 +1196,112 @@ class HomeFlowSavingTest {
     }
 
     @Test
+    fun aFillSaveOfAGoneItemOrOfOneThatLeftTheGroupDrops() = runTest {
+        signIn()
+        val items = place(3, HomeKind.NAME_MISSING) { it.copy(analysis = ItemAnalysis(AnalysisStatus.FAILED_RETRYABLE)) }
+        val p = presenter()
+        p.start(FILL, null)
+        advanceUntilIdle()
+        store.delete(items[0]).successValue()
+        p.setFillName("이어폰"); p.setFillCategory("C026", "헤드폰"); p.saveFill()
+        advanceUntilIdle()
+        assertEquals(listOf(items[1], items[2]), p.ids)
+        assertEquals(1 to 2, p.counter)
+        // Reanalyzed on another device: the 409 re-read shows it PROCESSING, out of the group.
+        store.reanalyze(items[1], Uuid.random().toString()).successValue()
+        p.setFillName("이어폰"); p.setFillCategory("C026", "헤드폰"); p.saveFill()
+        advanceUntilIdle()
+        val s = p.state.value
+        assertEquals(listOf(items[2]), p.ids)
+        assertEquals(1 to 1, p.counter)
+        assertEquals(0, s.saved)
+        assertNull(s.notice)
+        assertEquals(listOf(items[1]), gets.calls)
+        p.close()
+    }
+
+    @Test
+    fun aReanalyzeConflictKeepsTheCardOrDropsItWhenItLeftTheGroup() = runTest {
+        signIn()
+        val items = place(2, HomeKind.NAME_MISSING) { it.copy(analysis = ItemAnalysis(AnalysisStatus.FAILED_RETRYABLE)) }
+        val p = presenter()
+        p.start(FILL, null)
+        advanceUntilIdle()
+        mutations.script("ITEM-06", fail(ErrorKind.CONFLICT, "WISHLIST_ITEM_STATE_CONFLICT", currentVersion = 1))
+        p.reanalyze()
+        advanceUntilIdle()
+        assertEquals(items[0], p.state.value.current?.item?.id)
+        assertEquals(FlowNotice.REANALYZE_FAILED, p.state.value.notice)
+        assertEquals("WISHLIST_ITEM_STATE_CONFLICT", p.state.value.noticeError?.code)
+        assertFalse(p.state.value.reanalyzing)
+        // Reanalyzed elsewhere meanwhile: ours is a STATE 409, and the re-read shows it left the group.
+        store.reanalyze(items[0], Uuid.random().toString()).successValue()
+        p.reanalyze()
+        advanceUntilIdle()
+        assertEquals(listOf(items[1]), p.ids)
+        assertEquals(0, p.state.value.reanalyzed)
+        assertNull(p.state.value.notice)
+        assertEquals(1 to 1, p.counter)
+        assertEquals(listOf(key(1), key(2)), mutations.calls.map { it.body })
+        p.close()
+    }
+
+    @Test
+    fun anAccountChangeCancelsTheFillPhotoUpload() = runTest {
+        signIn()
+        place(1, HomeKind.NAME_MISSING)
+        val p = presenter()
+        p.start(FILL, null)
+        advanceUntilIdle()
+        val upload = uploads.hold()
+        p.pickFillPhoto(photo)
+        advanceUntilIdle()
+        assertEquals(PhotoUploadStatus.UPLOADING, assertIs<PhotoDraft.Picked>(p.fill.photo).status)
+        signIn(OWNER_B)
+        advanceUntilIdle()
+        assertEquals(1, uploadsCancelled)
+        upload.complete(ClientResult.Success(ready("m1")))
+        advanceUntilIdle()
+        assertEquals(HomeFlowState(), p.state.value)
+        p.close()
+    }
+
+    @Test
+    fun aForegroundThatReplacesTheFillCardWhileASaveRuns() = runTest {
+        signIn()
+        val items = place(2, HomeKind.NAME_MISSING)
+        val p = presenter()
+        p.start(FILL, null)
+        advanceUntilIdle()
+        p.setFillName("이어폰"); p.setFillCategory("C026", "헤드폰")
+        val card = p.state.value.current!!.item
+        mutations.script("ITEM-07", ClientResult.Success(card.copy(version = 2, requiredAction = RequiredAction.NONE)))
+        val sending = mutations.hold()
+        p.saveFill()
+        advanceUntilIdle()
+        // The card is gone elsewhere meanwhile: the foreground falls back to the next card.
+        store.delete(items[0]).successValue()
+        p.foreground()
+        advanceUntilIdle()
+        assertEquals(listOf(items[1]), p.ids)
+        assertEquals(ItemDraftRules.from(p.state.value.current!!.item), p.state.value.fill)
+        assertTrue(p.state.value.saving)
+        p.setFillName("잠김") // still locked until the sent save lands
+        advanceUntilIdle()
+        assertEquals("", p.fill.name)
+        assertEquals(1 to 1, p.counter)
+        sending.complete(Unit)
+        advanceUntilIdle()
+        val s = p.state.value
+        assertFalse(s.saving)
+        assertEquals(1, s.saved)
+        assertEquals(listOf(items[1]), p.ids)
+        assertEquals(ItemDraftRules.from(s.current!!.item), s.fill)
+        assertEquals(2 to 2, p.counter)
+        p.close()
+    }
+
+    @Test
     fun fillSaveWaitsForThePhotoUpload() = runTest {
         signIn()
         val items = place(1, HomeKind.NAME_MISSING)
@@ -1164,7 +1374,7 @@ class HomeFlowSavingTest {
         mutations.script("ITEM-06", failure(ErrorKind.NETWORK))
         p.reanalyze()
         advanceUntilIdle()
-        assertEquals(FlowNotice.SAVE_FAILED, p.state.value.notice)
+        assertEquals(FlowNotice.REANALYZE_FAILED, p.state.value.notice)
         assertEquals(ClientError(ErrorKind.NETWORK), p.state.value.noticeError)
         assertEquals(items[0], p.state.value.current?.item?.id)
         assertFalse(p.state.value.reanalyzing)

@@ -35,6 +35,14 @@ class DebugControls internal constructor(
     private val io: CoroutineDispatcher,
     private val onPendingCreated: () -> Unit,
 ) {
+    /**
+     * The next Fake ITEM-08 review decision waits [millis] (FakeStore.delayNext): shows the flow's "saving the
+     * last decisions" state on a device, and lets a decision outlive its screen.
+     */
+    fun delayNextReviewDecision(millis: Long) {
+        fake.delayNext(ApiId.ITEM_08, millis.coerceAtLeast(0))
+    }
+
     /** The next Fake ITEM-01 request waits [millis] before its session check (FakeStore.delayNext). */
     fun delayNextItem01(millis: Long) {
         fake.delayNext(ApiId.ITEM_01, millis.coerceAtLeast(0))

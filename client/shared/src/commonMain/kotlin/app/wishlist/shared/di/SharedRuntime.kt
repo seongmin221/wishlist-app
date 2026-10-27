@@ -327,7 +327,8 @@ class SharedRuntime internal constructor(
      * A new continuous-processing Presenter (분류·목적 확인 / 정보 보완) over HOME-02 ([homeRepository])
      * and this runtime's [session], with ITEM-03 for 409 re-reads, the gated ITEM-04/06/07/08 commands
      * (cache + change bus decorator, so the home summary and lists follow), the photo uploader and the
-     * runtime IDs for reanalysis keys; one per flow screen. The platform owner calls [HomeFlowPresenter.close].
+     * runtime IDs for reanalysis keys; one per flow screen. ITEM-08 decisions run in the runtime's scope, so a
+     * throw just before the screen closes still reaches the server. The platform owner calls [HomeFlowPresenter.close].
      */
     fun homeFlowPresenter(): HomeFlowPresenter {
         val uploader = photoUploader()
@@ -339,6 +340,8 @@ class SharedRuntime internal constructor(
             mutations = gatedItemMutations(),
             uploadPhoto = { photo, snapshot -> uploader.upload(photo, snapshot) },
             ids = env.ids,
+            // Optimistic decisions outlive the flow screen; the runtime's close cancels them.
+            decisions = scope,
         )
     }
 

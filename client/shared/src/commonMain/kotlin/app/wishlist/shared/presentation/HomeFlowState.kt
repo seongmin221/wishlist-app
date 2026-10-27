@@ -32,14 +32,16 @@ enum class HomeFlowPhase { LOADING, ACTIVE, DONE, ERROR }
  * A one-time message of the flow; the platform owns the text and calls [HomeFlowPresenter.consumeNotice]
  * once shown. [HomeFlowState.noticeError] carries the failure.
  *
- * - [SAVE_FAILED]: a review decision failed and its card is back in front; or a 정보 보완 save or
- *   다시 분석 failed and the card stays with its draft.
+ * - [SAVE_FAILED]: a review decision failed and its card is back in front; or a 정보 보완 save failed
+ *   and the card stays with its draft.
  * - [CHANGED_ELSEWHERE]: a 409 brought in the latest item; the card shows it with the user's draft kept
  *   (review: the card is back in front; 정보 보완: only the user's changed fields stay).
  * - [PHOTO_FAILED]: `저장하고 다음` was pressed while the picked photo had failed to upload.
  * - [REANALYZE_LIMITED]: 429 `WISHLIST_ITEM_REANALYSIS_RATE_LIMITED`; [HomeFlowState.noticeError] has `retryAfterSeconds`.
+ * - [REANALYZE_FAILED]: `다시 분석하기` did not start (any other failure); the card stays, with the latest
+ *   item after a 409.
  */
-enum class FlowNotice { SAVE_FAILED, CHANGED_ELSEWHERE, PHOTO_FAILED, REANALYZE_LIMITED }
+enum class FlowNotice { SAVE_FAILED, CHANGED_ELSEWHERE, PHOTO_FAILED, REANALYZE_LIMITED, REANALYZE_FAILED }
 
 /**
  * The 분류·목적 확인 / 정보 보완 flow (C7, saving since C8). [upcoming] is at most the two cards stacked

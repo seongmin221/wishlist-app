@@ -125,7 +125,11 @@ class ItemDetailPresenter internal constructor(
     private var command: Job? = null
     /** The save's command was sent (it can no longer be discarded). */
     private var saveSent = false
-    private val photos = DraftPhotoUploads(scope, session, dispatcher, DETAIL_STEP_FAILURE, uploadPhoto,
+    private val lane = object : LaneSteps {
+        override suspend fun <T> step(call: suspend () -> ClientResult<T>) = this@ItemDetailPresenter.call(call)
+        override suspend fun commit(snapshot: SessionSnapshot, publish: () -> Unit) = this@ItemDetailPresenter.commit(snapshot, publish)
+    }
+    private val photos = DraftPhotoUploads(scope, lane, uploadPhoto,
         photo = { mutableState.value.draft?.photo },
         setPhoto = { photo -> mutableState.value.draft?.let { setDraft(it.copy(photo = photo)) } },
     )
@@ -383,7 +387,7 @@ class ItemDetailPresenter internal constructor(
                                 }
                                 error.kind == ErrorKind.RATE_LIMITED ->
                                     mutableState.value = now.copy(reanalyzing = false, notice = DetailNoticeKind.REANALYZE_LIMITED, noticeError = error)
-                                else -> mutableState.value = now.copy(reanalyzing = false, notice = DetailNoticeKind.ACTION_FAILED, noticeError = error)
+                                else -> mutableState.value = now.copy(reanalyzing = false, notice = DetailNoticeKind.REANALYZE_FAILED, noticeError = error)
                             }
                         }
                     }

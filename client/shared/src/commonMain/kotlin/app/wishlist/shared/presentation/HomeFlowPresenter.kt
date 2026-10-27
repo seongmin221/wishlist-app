@@ -31,7 +31,12 @@ import app.wishlist.shared.model.WishlistItem
 import app.wishlist.shared.repository.GetItemRepository
 import app.wishlist.shared.repository.HomeRepository
 import app.wishlist.shared.repository.SnapshotItemMutationRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -73,7 +78,7 @@ private sealed interface CardOutcome {
 /**
  * The home continuous-processing flow over HOME-02 (C7) with its commands (C8). A session is one flow
  * screen's lifetime: the counts and handled cards live in memory, [restart] forgets them and reads the
- * first page again, and an account change drops everything (in-flight answers included).
+ * first page again (not while decisions are on their way), and an account change drops everything (in-flight answers included).
  *
  * Queue (C7):
  * - [start] reads the first page, or with a carousel preview's anchor the window around it: the
@@ -94,8 +99,9 @@ private sealed interface CardOutcome {
  * 분류·목적 확인 (spec answers 1 and 2):
  * - [changeCategory] / [changePurpose] edit the current card's [FlowCardDraft] only.
  * - [confirm] / [defer] are optimistic: the card leaves at once and ITEM-08 (`expectedVersion` = the
- *   card item's version, the draft's category/purpose) runs behind; decisions on different cards may
- *   be in flight together. Success counts [HomeFlowState.confirmed] / [HomeFlowState.deferred]. A
+ *   card item's version, the draft's category/purpose) runs behind, in the runtime's scope: [close]
+ *   stops waiting for it, not the request (an account change still refuses it by its snapshot).
+ *   Decisions on different cards may be in flight together. Success counts [HomeFlowState.confirmed] / [HomeFlowState.deferred]. A
  *   failure puts the card back in front (one publication) with [FlowNotice.SAVE_FAILED]; a 409 reads
  *   ITEM-03: still CLASSIFICATION_REVIEW → back with the latest item and the same draft
  *   ([FlowNotice.CHANGED_ELSEWHERE]), otherwise (or NOT_FOUND) the card leaves silently.
@@ -110,7 +116,8 @@ private sealed interface CardOutcome {
  *   left the group.
  * - [reanalyze] (REANALYZE allowed) sends ITEM-06 with one Idempotency-Key per user action, reused only
  *   when the same card retries after NETWORK/TIMEOUT/SERVER. Success counts [HomeFlowState.reanalyzed]
- *   and moves on (the item is PROCESSING again); 429 is [FlowNotice.REANALYZE_LIMITED].
+ *   and moves on (the item is PROCESSING again); 429 is [FlowNotice.REANALYZE_LIMITED], any other failure
+ *   [FlowNotice.REANALYZE_FAILED] (a 409 also brings in the latest item).
  * - One 정보 보완 command at a time; it locks the card.
  *
  * [skip] (and its old name [pass]) moves on without saving, in either flow.
@@ -123,11 +130,19 @@ class HomeFlowPresenter internal constructor(
     private val mutations: SnapshotItemMutationRepository,
     uploadPhoto: suspend (PreparedPhoto, SessionSnapshot) -> ClientResult<MediaAsset>,
     private val ids: IdGenerator,
+    /**
+     * Where ITEM-08 runs: the runtime's scope, so a thrown card's decision outlives this screen ([close]
+     * stops only its answer). Null: this Presenter's own scope.
+     */
+    decisions: CoroutineScope?,
 ) : SessionLane(session, dispatcher) {
     /** The C7 read-only flow: every command answers UNAVAILABLE. The runtime builds the full one. */
     internal constructor(home: HomeRepository, session: AuthSession, dispatcher: CoroutineDispatcher) :
         this(home, session, dispatcher, UnavailableItemRepository, UnavailableItemMutationRepository,
-            { _, _ -> ClientResult.Failure(ClientError(ErrorKind.UNAVAILABLE)) }, randomIds)
+            { _, _ -> ClientResult.Failure(ClientError(ErrorKind.UNAVAILABLE)) }, randomIds, decisions = null)
+
+    private val decisionScope: CoroutineScope = decisions ?: scope
+    private val commandDispatcher = dispatcher
 
     private val mutable = MutableStateFlow(HomeFlowState())
 
@@ -173,7 +188,11 @@ class HomeFlowPresenter internal constructor(
     private var reanalyzing = false
     private var command: Job? = null
     private var reanalyzeKey: String? = null
-    private val photos = DraftPhotoUploads(scope, session, dispatcher, CATEGORY_STEP_FAILURE, uploadPhoto,
+    private val lane = object : LaneSteps {
+        override suspend fun <T> step(call: suspend () -> ClientResult<T>) = this@HomeFlowPresenter.step(call)
+        override suspend fun commit(snapshot: SessionSnapshot, publish: () -> Unit) = this@HomeFlowPresenter.commit(snapshot, publish)
+    }
+    private val photos = DraftPhotoUploads(scope, lane, uploadPhoto,
         photo = { fillDraft?.photo },
         setPhoto = { photo -> fillDraft?.let { fillDraft = it.copy(photo = photo); publish() } },
     )
@@ -182,7 +201,7 @@ class HomeFlowPresenter internal constructor(
     fun start(group: HomeActionGroup, startAnchor: String?) {
         intent {
             if (group !in FLOW_GROUPS) return@intent
-            reset(keepDecisions = false)
+            reset()
             this.group = group
             initialLoad(startAnchor)
         }
@@ -270,7 +289,8 @@ class HomeFlowPresenter internal constructor(
                     is ClientResult.Success -> CardOutcome.Done(result.value)
                     is ClientResult.Failure -> when (result.error.kind) {
                         ErrorKind.RATE_LIMITED -> CardOutcome.Limited(result.error)
-                        else -> failedStep(item, result.error, FILL_GROUP)
+                        // The card stays (with the latest item after a 409): the platform says the reanalysis did not start.
+                        else -> failedStep(item, result.error, FILL_GROUP).let { if (it is CardOutcome.Back) it.copy(notice = FlowNotice.REANALYZE_FAILED) else it }
                     }
                 }
                 commit(snapshot) {
@@ -294,13 +314,13 @@ class HomeFlowPresenter internal constructor(
 
     /**
      * 처음부터 다시 보기: forgets this session's handled cards and counts and reads the first page.
-     * Review decisions still on their way carry over (they stay out of the queue and count once they land).
-     * Returns at once.
+     * Ignored while review decisions are on their way (the summary is not shown then). Returns at once.
      */
     fun restart() {
         intent {
             val g = group ?: return@intent
-            reset(keepDecisions = true)
+            if (pending.isNotEmpty()) return@intent
+            reset()
             group = g
             initialLoad(null)
         }
@@ -345,18 +365,17 @@ class HomeFlowPresenter internal constructor(
     }
 
     override fun onSessionChanged(current: SessionSnapshot) {
-        reset(keepDecisions = false)
+        reset()
         publish()
     }
 
-    private fun reset(keepDecisions: Boolean) {
+    /** Drops everything of this session; decisions already sent still reach the server, their answers are not awaited. */
+    private fun reset() {
         loadJob?.cancel(); loadJob = null
         appendJob?.cancel(); appendJob = null
         command?.cancel(); command = null
-        if (!keepDecisions) {
-            pending.values.forEach { it.cancel() }
-            pending.clear()
-        }
+        pending.values.forEach { it.cancel() }
+        pending.clear()
         group = null
         handledIds.clear(); skippedIds.clear(); returned.clear(); dropped.clear(); skippedBefore.clear()
         confirmed = 0; deferred = 0; saved = 0; reanalyzed = 0; skipped = 0
@@ -386,27 +405,38 @@ class HomeFlowPresenter internal constructor(
                 },
             )
             val snapshot = observed
-            // The lane runs this intent to its end before the request starts, so it is pending before it can land.
-            pending[id] = request({ sendDecision(card, command, snapshot) }) { result -> landDecision(card, decision, result) }
+            // ITEM-08 itself runs in the runtime's scope (bound to [snapshot]), so closing the screen does not
+            // cancel it; the cache decorator's change event keeps home in sync. Only the wait, the 409 re-read and
+            // the publication belong to this Presenter.
+            val sent = decisionScope.async(commandDispatcher) {
+                try {
+                    mutations.decideReview(id, card.item.version, command, snapshot)
+                } catch (e: CancellationException) {
+                    currentCoroutineContext().ensureActive() // a real cancel propagates
+                    ClientResult.Failure(ClientError(ErrorKind.UNAVAILABLE, CATEGORY_STEP_FAILURE))
+                }
+            }
+            // The lane runs this intent to its end before the wait starts, so it is pending before it can land.
+            pending[id] = scope.launch {
+                val result = try {
+                    sent.await()
+                } catch (e: CancellationException) {
+                    currentCoroutineContext().ensureActive() // this Presenter closed or reset: nothing to publish
+                    ClientResult.Failure(ClientError(ErrorKind.UNAVAILABLE, CATEGORY_STEP_FAILURE)) // the runtime closed
+                }
+                val outcome = when (result) {
+                    is ClientResult.Success -> CardOutcome.Done(result.value)
+                    is ClientResult.Failure -> failedStep(card.item, result.error, REVIEW_GROUP)
+                }
+                commit(snapshot) { landDecision(card, decision, outcome) }
+            }
             leaveFront()
         }
     }
 
-    /** ITEM-08, then (409) ITEM-03; off the lane. */
-    private suspend fun sendDecision(card: HomeFlowCard, command: ReviewCommand, snapshot: SessionSnapshot): ClientResult<CardOutcome> =
-        ClientResult.Success(when (val r = mutations.decideReview(card.item.id, card.item.version, command, snapshot)) {
-            is ClientResult.Success -> CardOutcome.Done(r.value)
-            is ClientResult.Failure -> failed(card.item, r.error, REVIEW_GROUP)
-        })
-
-    private fun landDecision(card: HomeFlowCard, decision: ReviewDecision, result: ClientResult<CardOutcome>) {
+    private fun landDecision(card: HomeFlowCard, decision: ReviewDecision, outcome: CardOutcome) {
         val id = card.item.id
         if (pending.remove(id) == null) return
-        val outcome = when (result) {
-            is ClientResult.Success -> result.value
-            // A stray step failure: the decision did not go through.
-            is ClientResult.Failure -> CardOutcome.Back(card.item, FlowNotice.SAVE_FAILED, result.error)
-        }
         when (outcome) {
             is CardOutcome.Done -> {
                 handledIds += id
@@ -437,16 +467,20 @@ class HomeFlowPresenter internal constructor(
         val draft = fillDraft
         val item = fillItem
         if (fillId != id || draft == null || item == null) {
-            saving = false
-            publish()
+            commit(snapshot) {
+                saving = false
+                publish()
+            }
             return
         }
         val photo = draft.photo
         if (photo is PhotoDraft.Picked && photo.status != PhotoUploadStatus.READY) {
-            saving = false
-            notice = FlowNotice.PHOTO_FAILED
-            noticeError = photo.error
-            publish()
+            commit(snapshot) {
+                saving = false
+                notice = FlowNotice.PHOTO_FAILED
+                noticeError = photo.error
+                publish()
+            }
             return
         }
         val completing = ItemDraftRules.usesManualCompletion(item)
@@ -454,9 +488,11 @@ class HomeFlowPresenter internal constructor(
         val invalid = ItemDraftRules.invalidFields(item, draft, completing = true)
         val changed = ItemDraftRules.changedFields(item, draft)
         if (invalid.isNotEmpty() || (!completing && changed.isEmpty())) {
-            saving = false
-            fieldErrors = invalid
-            publish()
+            commit(snapshot) {
+                saving = false
+                fieldErrors = invalid
+                publish()
+            }
             return
         }
         val result = step {
@@ -647,10 +683,8 @@ class HomeFlowPresenter internal constructor(
             // The read-back failed or was cut off: this session's ids still in the group stand in for the cards in front.
             else -> skippedIds.size + skippedBefore.size + pending.size + pinned.size
         }
-        // Cards this session already counts (a decision on its way after a restart) are not left to do; the
-        // pinned cards are counted in front above, yet they are still to do.
-        val counted = ids.drop(inWindow).count { it in pending || it in handledIds }
-        remaining = (page.totalCount - front - counted + pinned.size).coerceAtLeast(queue.size)
+        // The pinned cards are counted in front above, yet they are still to do.
+        remaining = (page.totalCount - front + pinned.size).coerceAtLeast(queue.size)
         phase = HomeFlowPhase.ACTIVE
         error = null
         retryLast = null

@@ -48,6 +48,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.*
 
@@ -185,6 +186,28 @@ class SharedModulesTest {
         assertEquals(summary.groups.last().previews.map { it.item.id }, review.items.map { it.id })
         runtime.close()
         assertEquals(RUNTIME_NOT_READY, home.group(HomeActionGroup.CLASSIFICATION_REVIEW).error().code)
+    }
+
+    /** Ruling ⚠️1: a throw just before the flow screen closes still saves, and home hears about it. */
+    @Test fun runtime_home_flow_decision_outlives_the_closed_screen() = runTest {
+        val runtime = createRuntime(debugBindings(ApiId.HOME_01 to Backend.FAKE, ApiId.HOME_02 to Backend.FAKE, ApiId.PUR_01 to Backend.FAKE,
+            ApiId.ITEM_03 to Backend.FAKE, ApiId.ITEM_08 to Backend.FAKE), dispatcher = StandardTestDispatcher(testScheduler))
+        runtime.startDebugSession(); advanceUntilIdle()
+        runtime.auth().signIn(AuthProvider.GOOGLE).successValue(); advanceUntilIdle()
+        val events = mutableListOf<app.wishlist.shared.core.ItemChange>()
+        backgroundScope.launch(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)) { runtime.itemChanges().events.collect { events += it } }
+        val flow = runtime.homeFlowPresenter()
+        flow.start(HomeActionGroup.CLASSIFICATION_REVIEW, null); advanceUntilIdle()
+        val thrown = assertNotNull(flow.state.value.current).item
+        assertNotNull(runtime.debugControls()).delayNextReviewDecision(1_000)
+        flow.confirm(); runCurrent() // ITEM-08 is on its way (held by the Fake)
+        flow.close()
+        advanceUntilIdle()
+        val updated = events.filterIsInstance<app.wishlist.shared.core.ItemChange.Updated>().single()
+        assertEquals(thrown.id, updated.item.id)
+        assertEquals(app.wishlist.shared.model.ReviewStatus.CONFIRMED, updated.item.reviewStatus)
+        assertEquals(false, thrown.id in runtime.homeRepository().group(HomeActionGroup.CLASSIFICATION_REVIEW).successValue().items.map { it.id })
+        runtime.close()
     }
 
     @Test fun runtime_home_flow_presenter_reads_the_seeded_review_group() = runTest {

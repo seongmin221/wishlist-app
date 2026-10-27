@@ -1025,7 +1025,7 @@ class ItemDetailEditingTest {
         allowedActions = setOf(ItemAction.EDIT, ItemAction.DELETE, ItemAction.MANUAL_COMPLETE, ItemAction.REANALYZE))) { h ->
         h.mutations.reanalyses.answer(ClientResult.Failure(ClientError(ErrorKind.NETWORK)))
         h.presenter.reanalyze(); advanceUntilIdle()
-        assertEquals(DetailNoticeKind.ACTION_FAILED, h.state.notice)
+        assertEquals(DetailNoticeKind.REANALYZE_FAILED, h.state.notice)
         assertFalse(h.state.reanalyzing)
 
         val started = h.state.item!!.copy(version = 2)
