@@ -58,7 +58,9 @@ class PhotoUploaderTest {
 
     private var keyCount = 0
     private val delays = mutableListOf<Long>()
-    private fun uploader(s: Scripted) = PhotoUploader(s, s, IdGenerator { "key-${++keyCount}" }, delay = { delays += it })
+    private var current = snapshot
+    private fun uploader(s: Scripted) =
+        PhotoUploader(s, s, IdGenerator { "key-${++keyCount}" }, delay = { delays += it }, currentSession = { current })
 
     @Test fun createsPutsAndCompletesWithTheSnapshotAndTheCleanedValues() = runTest {
         val s = Scripted().apply { intents += ClientResult.Success(pending); completions += ClientResult.Success(ready) }
@@ -156,6 +158,34 @@ class PhotoUploaderTest {
         assertEquals(3, exhausted.calls.count { it.startsWith("complete") })
     }
 
+    /** Task 2 m2: a huge or zero Retry-After never stalls the save; the wait stays within 1..10 s. */
+    @Test fun busyWaitIsCappedToOneToTenSeconds() = runTest {
+        val s = Scripted().apply {
+            intents += ClientResult.Success(pending)
+            completions += fail(ErrorKind.SERVER, "MEDIA_BUSY", retryAfter = 600)
+            completions += fail(ErrorKind.SERVER, "MEDIA_BUSY", retryAfter = 0)
+            completions += ClientResult.Success(ready)
+        }
+        assertEquals(ready, uploader(s).upload(photo, snapshot).successValue())
+        assertEquals(listOf(10_000L, 1_000L), delays)
+    }
+
+    /** Task 2 m1: the signed PUT (no account token) is never sent, nor retried, once the account changed. */
+    @Test fun putIsNotSentOrRetriedAfterTheSessionChanged() = runTest {
+        val before = Scripted().apply { intents += ClientResult.Success(pending) }
+        current = SessionSnapshot("other", 2)
+        assertEquals(ErrorKind.SESSION_CHANGED, uploader(before).upload(photo, snapshot).error().kind)
+        assertEquals(listOf("intent:key-1"), before.calls)
+
+        current = snapshot
+        val during = Scripted().apply { intents += ClientResult.Success(pending); puts += fail(ErrorKind.NETWORK, null) }
+        val switching = PhotoUploader(during, during, IdGenerator { "key" }, delay = { delays += it; current = SessionSnapshot("other", 2) },
+            currentSession = { current })
+        assertEquals(ErrorKind.SESSION_CHANGED, switching.upload(photo, snapshot).error().kind)
+        assertEquals(1, during.calls.count { it.startsWith("put") })
+        assertTrue(during.calls.none { it.startsWith("complete") })
+    }
+
     @Test fun limitAndOtherFailuresReturnAsIs() = runTest {
         val s = Scripted().apply { intents += fail(ErrorKind.RATE_LIMITED, "MEDIA_UPLOAD_LIMIT_REACHED", retryAfter = 120) }
         val limited = uploader(s).upload(photo, snapshot).error()
@@ -185,7 +215,7 @@ class PhotoUploaderTest {
 
     @Test fun cancellationDuringABackoffPropagates() = runTest {
         val s = Scripted().apply { intents += fail(ErrorKind.SERVER, "MEDIA_STORAGE_UNAVAILABLE"); intents += ClientResult.Success(pending) }
-        val uploader = PhotoUploader(s, s, IdGenerator { "key" }, delay = { kotlinx.coroutines.delay(it) })
+        val uploader = PhotoUploader(s, s, IdGenerator { "key" }, delay = { kotlinx.coroutines.delay(it) }, currentSession = { snapshot })
         val job = async { uploader.upload(photo, snapshot) }
         runCurrent()
         advanceTimeBy(500)
@@ -199,7 +229,8 @@ class PhotoUploaderTest {
         val session = MutableAuthSession()
         val store = FakeStore(session, Clock { fakeTime }, IdGenerator { Uuid.random().toString() })
         session.changeAccount("owner-a")
-        val uploader = PhotoUploader(FakeMediaRepository(store), FakeMediaObjectStore(store), IdGenerator { Uuid.random().toString() }, delay = {})
+        val uploader = PhotoUploader(FakeMediaRepository(store), FakeMediaObjectStore(store), IdGenerator { Uuid.random().toString() }, delay = {},
+            currentSession = { session.state.value })
         val asset = uploader.upload(photo, session.state.value).successValue()
         assertEquals(MediaStatus.READY, asset.status)
         assertEquals("https://media.wishlist.invalid/display/${asset.id}", asset.displayUrl)

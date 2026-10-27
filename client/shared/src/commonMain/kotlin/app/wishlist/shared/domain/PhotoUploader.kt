@@ -23,7 +23,10 @@ import app.wishlist.shared.repository.SnapshotMediaRepository
  *   start with a new key;
  * - the PUT on NETWORK or 5xx (SERVER): at most twice, after 1 s and 2 s;
  * - MEDIA-02 409 `MEDIA_OBJECT_MISSING`: the PUT again, then one more completion;
- * - MEDIA-02 503 `MEDIA_BUSY`: after `Retry-After` (1 s when absent), at most twice.
+ * - MEDIA-02 503 `MEDIA_BUSY`: after `Retry-After` (1 s when absent, kept within 1..10 s), at most twice.
+ *
+ * A PUT attempt (first or retry) is sent only while [currentSession] is still the upload's snapshot;
+ * otherwise the upload ends with SESSION_CHANGED.
  *
  * Waits go through [delay], so cancelling the caller cancels the upload (no result, no further call).
  * Nothing is ever deleted: media left unused are cleaned up by the server after 24 hours.
@@ -33,6 +36,8 @@ internal class PhotoUploader(
     private val store: MediaObjectStore,
     private val ids: IdGenerator,
     private val delay: suspend (Long) -> Unit,
+    /** The session now; a PUT attempt for another snapshot is not sent (the signed URL carries no account). */
+    private val currentSession: () -> SessionSnapshot,
 ) {
     suspend fun upload(photo: PreparedPhoto, expected: SessionSnapshot): ClientResult<MediaAsset> {
         val spec = MediaUploadSpec(JpegPhoto.CONTENT_TYPE, photo.bytes.size, photo.width, photo.height)
@@ -47,7 +52,7 @@ internal class PhotoUploader(
         }
         if (asset.status == MediaStatus.READY) return ClientResult.Success(asset)
         val target = asset.upload ?: return invalidResponse()
-        put(target, photo.bytes)?.let { return it }
+        put(target, photo.bytes, expected)?.let { return it }
         return complete(asset.id, target, photo.bytes, expected)
     }
 
@@ -60,10 +65,14 @@ internal class PhotoUploader(
         }
     }
 
-    /** The PUT with its transport/5xx retries: null when uploaded, else the failure. */
-    private suspend fun put(target: MediaUploadTarget, bytes: ByteArray): ClientResult.Failure? {
+    /**
+     * The PUT with its transport/5xx retries: null when uploaded, else the failure. Each attempt first
+     * checks that [expected] is still the session (the signed PUT itself carries no account to refuse).
+     */
+    private suspend fun put(target: MediaUploadTarget, bytes: ByteArray, expected: SessionSnapshot): ClientResult.Failure? {
         var retries = 0
         while (true) {
+            if (currentSession() != expected) return ClientResult.Failure(ClientError(ErrorKind.SESSION_CHANGED))
             val result = store.put(target, bytes) as? ClientResult.Failure ?: return null
             if (result.error.kind !in PUT_RETRY_KINDS || retries == BACKOFF_MILLIS.size) return result
             delay(BACKOFF_MILLIS[retries++])
@@ -82,11 +91,11 @@ internal class PhotoUploader(
             when {
                 error.code == OBJECT_MISSING && !putAgain -> {
                     putAgain = true
-                    put(target, bytes)?.let { return it }
+                    put(target, bytes, expected)?.let { return it }
                 }
                 error.code == BUSY && busyRetries < MAX_BUSY_RETRIES -> {
                     busyRetries++
-                    delay((error.retryAfterSeconds ?: 1L) * 1_000)
+                    delay((error.retryAfterSeconds ?: 1L).coerceIn(MIN_BUSY_WAIT_SECONDS, MAX_BUSY_WAIT_SECONDS) * 1_000)
                 }
                 else -> return result
             }
@@ -103,5 +112,7 @@ internal class PhotoUploader(
         val PUT_RETRY_KINDS = setOf(ErrorKind.NETWORK, ErrorKind.SERVER)
         val BACKOFF_MILLIS = listOf(1_000L, 2_000L)
         const val MAX_BUSY_RETRIES = 2
+        const val MIN_BUSY_WAIT_SECONDS = 1L
+        const val MAX_BUSY_WAIT_SECONDS = 10L
     }
 }

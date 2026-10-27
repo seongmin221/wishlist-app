@@ -469,8 +469,7 @@ internal class FakeStore(private val session: AuthSession, private val clock: Cl
     }
 
     /** Server `ItemTextRules`: 1~200 code points, one line, no invisible direction controls, not blank. */
-    private fun validItemText(text: String?): Boolean = text != null && CategoryInputRules.codePoints(text) <= ITEM_TEXT_LIMIT &&
-        !CategoryInputRules.hasForbidden(text, allowLineBreaks = false) && !CategoryInputRules.isBlank(text)
+    private fun validItemText(text: String?): Boolean = text != null && app.wishlist.shared.domain.ItemDraftRules.isValidText(text)
 
     /** A single-item response (ITEM-03/04/06/07/08): the card representation plus its deletion impact. */
     private fun single(owner: OwnerStore, item: WishlistItem): WishlistItem = present(owner, item).copy(deletionImpact = deletionImpact(owner, item))
@@ -927,7 +926,6 @@ internal class FakeStore(private val session: AuthSession, private val clock: Cl
         const val CUSTOM_LIMIT = 20
         const val CREATE_PER_WINDOW = 5
         val CREATE_WINDOW = 60.seconds
-        const val ITEM_TEXT_LIMIT = 200
         const val REANALYSIS_PER_WINDOW = 10
         val REANALYSIS_WINDOW = 60.seconds
         const val MEDIA_PENDING_LIMIT = 10

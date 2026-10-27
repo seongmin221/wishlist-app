@@ -8,6 +8,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
 
 data class PurposeDetailState(
     val detail: PurposeDetail? = null, val items: List<WishlistItem> = emptyList(),
@@ -22,10 +25,14 @@ data class PurposeDetailState(
  * (header + the window around the first visible card's anchor, else the first page; replaces the list
  * and sets [PurposeDetailState.restore]), [foreground] (the same, quietly; ignored while anything is in
  * flight), [retry], [applyEdited]. The no-argument [refresh]/[refreshNow] mean "no anchor".
+ *
+ * C8 [itemChanges]: held candidates are patched in memory ([ItemWindow.patch]; a member is any ACTIVE
+ * item linked to this purpose) and the header (candidate count) is re-read quietly once per burst.
  */
 class PurposeDetailPresenter internal constructor(
     private val purposes: PurposeRepository, private val items: ItemListRepository,
     session: AuthSession, dispatcher: CoroutineDispatcher,
+    itemChanges: Flow<ItemChange> = emptyFlow(),
 ) : SessionLane(session, dispatcher) {
     private val mutable = MutableStateFlow(PurposeDetailState())
     val state: StateFlow<PurposeDetailState> = mutable.asStateFlow()
@@ -37,6 +44,30 @@ class PurposeDetailPresenter internal constructor(
     private var pageJob: Job? = null
     private var appendJob: Job? = null
     private var newerJob: Job? = null
+    private val headerReread = ChangeReread(scope) {
+        headerJob?.join()
+        if (id != null && !mutable.value.gone) {
+            fetchHeader(quiet = true)
+            headerJob?.join()
+        }
+    }
+
+    init {
+        scope.launch { itemChanges.collect { onItemChange(it) } }
+    }
+
+    private fun onItemChange(change: ItemChange) {
+        if (change.snapshot != observed) return
+        val purposeId = id ?: return
+        if (mutable.value.gone || window == ItemWindow.Empty) return
+        window = when (change) {
+            is ItemChange.Updated -> window.patch(change.item,
+                member = change.item.lifecycleStatus == LifecycleStatus.ACTIVE && change.item.purpose.id == purposeId)
+            is ItemChange.Deleted -> window.remove(change.id)
+        }
+        mutable.value = withWindow(mutable.value)
+        headerReread.request()
+    }
 
     fun load(id: String) { intent {
         if (this.id == id) return@intent
@@ -178,6 +209,7 @@ class PurposeDetailPresenter internal constructor(
         mutable.value = PurposeDetailState(gone = true)
     }
     private fun cancelAll() {
+        headerReread.cancel()
         headerJob?.cancel(); pageJob?.cancel(); appendJob?.cancel(); newerJob?.cancel()
         headerJob = null; pageJob = null; appendJob = null; newerJob = null; window = ItemWindow.Empty
     }

@@ -209,7 +209,8 @@ class SharedRuntime internal constructor(
      * MEDIA-01 binding. Backoffs use [delay] (the coroutine delay by default).
      */
     internal fun photoUploader(delay: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) }): PhotoUploader =
-        PhotoUploader(gatedMedia(), resolveOr<MediaObjectStore>(UnavailableMediaObjectStore) { get() }, env.ids, delay)
+        PhotoUploader(gatedMedia(), resolveOr<MediaObjectStore>(UnavailableMediaObjectStore) { get() }, env.ids, delay,
+            currentSession = { session.state.value })
 
     /** This runtime's item change bus (one per graph; an inert one after close). */
     internal fun itemChanges(): ItemChanges = guard.use { koin.get<ItemChanges>() } ?: ItemChanges()
@@ -256,18 +257,25 @@ class SharedRuntime internal constructor(
     fun submissions(): SubmissionCoordinator = coordinator
 
     /**
-     * A new item detail Presenter over the gated ITEM-03 facade and this runtime's one [session].
-     * Repository work runs on the runtime's background (I/O) dispatcher, never on the caller's UI
-     * thread. Each successful load asks [submissions] to republish its view, so the home list picks up
-     * the refreshed cache. The platform owner that requested it calls [ItemDetailPresenter.close].
+     * A new item detail Presenter over the gated ITEM-03 facade and this runtime's one [session], with the
+     * gated ITEM-04~07 commands (cache + change bus decorator), the photo uploader (MEDIA-01/02 and the
+     * signed PUT) and the runtime IDs for reanalysis keys. Repository work runs on the runtime's background
+     * (I/O) dispatcher, never on the caller's UI thread. Each successful load or command asks [submissions]
+     * to republish its view, so the home list picks up the refreshed cache. The platform owner that
+     * requested it calls [ItemDetailPresenter.close].
      */
-    fun itemDetailPresenter(): ItemDetailPresenter =
-        ItemDetailPresenter(
+    fun itemDetailPresenter(): ItemDetailPresenter {
+        val uploader = photoUploader()
+        return ItemDetailPresenter(
             repository = detailRepository(),
             session = session,
             dispatcher = env.dispatchers.io,
             onLoaded = { submissions().requestViewPublish() },
+            mutations = gatedItemMutations(),
+            uploadPhoto = { photo, snapshot -> uploader.upload(photo, snapshot) },
+            ids = env.ids,
         )
+    }
 
     /**
      * The detail's ITEM-03 facade. DEBUG with the Fake ITEM-03 first advances the fake analysis (as the
@@ -311,6 +319,7 @@ class SharedRuntime internal constructor(
             clock = env.clock,
             utcOffsetSeconds = env.platform.utcOffsetSeconds,
             dispatcher = env.dispatchers.io,
+            itemChanges = itemChanges().events,
         )
     }
 
@@ -341,10 +350,11 @@ class SharedRuntime internal constructor(
     }
 
     fun purposeHomePresenter(): app.wishlist.shared.presentation.PurposeHomePresenter =
-        app.wishlist.shared.presentation.PurposeHomePresenter(purposeRepository(), session, env.dispatchers.io)
+        app.wishlist.shared.presentation.PurposeHomePresenter(purposeRepository(), session, env.dispatchers.io, itemChanges().events)
 
     fun purposeDetailPresenter(): app.wishlist.shared.presentation.PurposeDetailPresenter =
-        app.wishlist.shared.presentation.PurposeDetailPresenter(purposeRepository(), itemListRepository(), session, env.dispatchers.io)
+        app.wishlist.shared.presentation.PurposeDetailPresenter(purposeRepository(), itemListRepository(), session, env.dispatchers.io,
+            itemChanges().events)
 
     fun purposeFormPresenter(): app.wishlist.shared.presentation.PurposeFormPresenter =
         app.wishlist.shared.presentation.PurposeFormPresenter(purposeRepository(), env.ids, session, env.dispatchers.io)
@@ -355,11 +365,16 @@ class SharedRuntime internal constructor(
 
     /** C5 one category's item list (CAT-01/02 header, ITEM-02 pages with the card cache); the owner calls close. */
     fun categoryListPresenter(): app.wishlist.shared.presentation.CategoryListPresenter =
-        app.wishlist.shared.presentation.CategoryListPresenter(categoryRepository(), itemListRepository(), session, env.dispatchers.io)
+        app.wishlist.shared.presentation.CategoryListPresenter(categoryRepository(), itemListRepository(), session, env.dispatchers.io,
+            itemChanges().events)
 
     /** C5 custom category create/edit form (CAT-01 SELECT, CAT-02~04; idempotency keys from the runtime IDs). */
     fun categoryFormPresenter(): app.wishlist.shared.presentation.CategoryFormPresenter =
         app.wishlist.shared.presentation.CategoryFormPresenter(categoryRepository(), env.ids, session, env.dispatchers.io)
+
+    /** C8 purpose sheet (PUR-01 SELECT) for the edit draft; the in-sheet create form is [purposeFormPresenter]. */
+    fun purposePickerPresenter(): app.wishlist.shared.presentation.PurposePickerPresenter =
+        app.wishlist.shared.presentation.PurposePickerPresenter(purposeRepository(), session, env.dispatchers.io)
 
     /** C5 category picker sheet (CAT-01 SELECT); C8 hands its pick to the edit draft. */
     fun categoryPickerPresenter(): app.wishlist.shared.presentation.CategoryPickerPresenter =
