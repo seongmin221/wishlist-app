@@ -18,5 +18,6 @@
 - [B8 후보 이동과 영향 확인 삭제 계획](2026-10-24-b8-candidate-move-deletions.md) — 하위 묶음별 구현·검증·커밋 · 실행 완료
 - [C7 홈·연속 처리·목록 anchor 계획](2026-10-24-client-c7-home-review-flow.md) — Task 1~8 완료(로컬 검증), DEBUG Fake / RELEASE UNAVAILABLE, C8 명령 미구현
 - [B9 중복 비교와 선택 해소 계획](2026-10-24-b9-duplicate-resolution.md) — 식별·cache·탐지·DUP-01/02·회귀 · 실행 완료
+- [C8 상품 변경 흐름 계획](2026-10-27-client-c8-item-mutations.md) — 진행 중(KMP → Android·iOS → 검증·문서)
 - [B10 아카이브 생명주기 계획](2026-10-27-b10-archive-lifecycle.md) — B10a/b/c·경합·종합 차단·회귀 · 실행 완료
 - [자동 PR 리뷰 구현 계획](2026-12-03-auto-pr-review.md) — 실행 완료(병합 대기) · 워크플로우·guard·이전 리뷰 수집·리뷰 스킬·문서
