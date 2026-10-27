@@ -325,9 +325,22 @@ class SharedRuntime internal constructor(
 
     /**
      * A new continuous-processing Presenter (분류·목적 확인 / 정보 보완) over HOME-02 ([homeRepository])
-     * and this runtime's [session]; one per flow screen. The platform owner calls [HomeFlowPresenter.close].
+     * and this runtime's [session], with ITEM-03 for 409 re-reads, the gated ITEM-04/06/07/08 commands
+     * (cache + change bus decorator, so the home summary and lists follow), the photo uploader and the
+     * runtime IDs for reanalysis keys; one per flow screen. The platform owner calls [HomeFlowPresenter.close].
      */
-    fun homeFlowPresenter(): HomeFlowPresenter = HomeFlowPresenter(homeRepository(), session, env.dispatchers.io)
+    fun homeFlowPresenter(): HomeFlowPresenter {
+        val uploader = photoUploader()
+        return HomeFlowPresenter(
+            home = homeRepository(),
+            session = session,
+            dispatcher = env.dispatchers.io,
+            items = getItemRepository(),
+            mutations = gatedItemMutations(),
+            uploadPhoto = { photo, snapshot -> uploader.upload(photo, snapshot) },
+            ids = env.ids,
+        )
+    }
 
     /**
      * A new local (not yet sent) link detail Presenter over the one [submissions] coordinator's view,

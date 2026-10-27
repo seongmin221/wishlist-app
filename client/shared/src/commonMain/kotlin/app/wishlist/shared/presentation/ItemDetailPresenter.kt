@@ -13,15 +13,11 @@ import app.wishlist.shared.domain.CategoryRef
 import app.wishlist.shared.domain.DraftField
 import app.wishlist.shared.domain.ItemDraft
 import app.wishlist.shared.domain.ItemDraftRules
-import app.wishlist.shared.domain.JpegPhoto
 import app.wishlist.shared.domain.PhotoDraft
 import app.wishlist.shared.domain.PhotoUploadStatus
 import app.wishlist.shared.domain.PreparedPhoto
 import app.wishlist.shared.domain.PurposeRef
-import app.wishlist.shared.model.Change
 import app.wishlist.shared.model.ItemAction
-import app.wishlist.shared.model.ItemEdit
-import app.wishlist.shared.model.ManualCompletion
 import app.wishlist.shared.model.MediaAsset
 import app.wishlist.shared.model.WishlistItem
 import app.wishlist.shared.repository.GetItemRepository
@@ -129,10 +125,10 @@ class ItemDetailPresenter internal constructor(
     private var command: Job? = null
     /** The save's command was sent (it can no longer be discarded). */
     private var saveSent = false
-    private var photoJob: Job? = null
-    private var photoToken = 0L
-    private var photoBytes: PhotoBytes? = null
-    private var beforePick: PhotoDraft = PhotoDraft.Keep
+    private val photos = DraftPhotoUploads(scope, session, dispatcher, DETAIL_STEP_FAILURE, uploadPhoto,
+        photo = { mutableState.value.draft?.photo },
+        setPhoto = { photo -> mutableState.value.draft?.let { setDraft(it.copy(photo = photo)) } },
+    )
     private var reanalyzeKey: String? = null
 
     init {
@@ -180,7 +176,7 @@ class ItemDetailPresenter internal constructor(
             val item = s.item ?: return@intent
             if (s.draft != null || s.deleted || command != null) return@intent
             if (ItemAction.EDIT !in item.allowedActions && ItemAction.MANUAL_COMPLETE !in item.allowedActions) return@intent
-            beforePick = PhotoDraft.Keep
+            photos.reset()
             mutableState.value = s.copy(draft = ItemDraftRules.from(item), fieldErrors = emptySet())
         }
     }
@@ -200,30 +196,24 @@ class ItemDetailPresenter internal constructor(
     /** A photo the platform picked and encoded: prepared and uploaded at once; the platform previews its own copy. */
     fun pickPhoto(photo: PhotoBytes) {
         intent {
-            val draft = editableDraft() ?: return@intent
-            val current = draft.photo
-            if (current !is PhotoDraft.Picked || current.status == PhotoUploadStatus.READY) beforePick = current
-            photoBytes = photo
-            startUpload()
+            if (editableDraft() == null) return@intent
+            photos.pick(photo, observedSession)
         }
     }
 
     /** After a FAILED photo: a fresh upload of the same picked photo (a new MEDIA-01 key). */
     fun retryPhoto() {
         intent {
-            val photo = editableDraft()?.photo as? PhotoDraft.Picked ?: return@intent
-            if (photo.status == PhotoUploadStatus.FAILED && photoBytes != null) startUpload()
+            if (editableDraft() == null) return@intent
+            photos.retry(observedSession)
         }
     }
 
     /** Back to the photo before the last pick (its upload, if any, is dropped). */
     fun revertPhoto() {
         intent {
-            val draft = editableDraft() ?: return@intent
-            if (draft.photo !is PhotoDraft.Picked) return@intent
-            dropPhoto()
-            setDraft(draft.copy(photo = beforePick))
-            beforePick = PhotoDraft.Keep
+            if (editableDraft() == null) return@intent
+            photos.revert()
             closeCleanPrompt()
         }
     }
@@ -236,8 +226,7 @@ class ItemDetailPresenter internal constructor(
         intent {
             val draft = editableDraft() ?: return@intent
             val item = mutableState.value.item ?: return@intent
-            dropPhoto()
-            beforePick = PhotoDraft.Keep
+            photos.reset()
             setDraft(draft.copy(photo = if (ItemDraftRules.hasUserPhoto(item)) PhotoDraft.Removed else PhotoDraft.Keep))
             closeCleanPrompt()
         }
@@ -448,8 +437,7 @@ class ItemDetailPresenter internal constructor(
     private fun cancelCommands() {
         command?.cancel(); command = null
         saveSent = false
-        dropPhoto()
-        beforePick = PhotoDraft.Keep
+        photos.reset()
         reanalyzeKey = null
     }
 
@@ -506,7 +494,7 @@ class ItemDetailPresenter internal constructor(
     private fun followed(now: ItemDetailState, fresh: WishlistItem): ItemDetailState {
         val draft = now.draft ?: return now.copy(item = fresh)
         if (!editable(fresh)) {
-            dropPhoto()
+            photos.drop()
             return now.copy(item = fresh, draft = null, fieldErrors = emptySet(), discardPrompt = false,
                 notice = DetailNoticeKind.SAVE_FAILED, noticeError = ClientError(ErrorKind.CONFLICT, STATE_CONFLICT, currentVersion = fresh.version))
         }
@@ -520,7 +508,7 @@ class ItemDetailPresenter internal constructor(
 
     private suspend fun runSave(snapshot: SessionSnapshot) {
         // Wait for a photo still being prepared or uploaded (its job ends after it published its status).
-        photoJob?.join()
+        photos.awaitUpload()
         val s = mutableState.value
         val draft = s.draft
         val item = s.item
@@ -547,8 +535,8 @@ class ItemDetailPresenter internal constructor(
         }
         saveSent = true
         val result = call {
-            if (completing) mutations.completeManually(item.id, item.version, completion(draft, changed), snapshot)
-            else mutations.edit(item.id, item.version, edit(draft, changed), snapshot)
+            if (completing) mutations.completeManually(item.id, item.version, DraftCommands.completion(draft, changed), snapshot)
+            else mutations.edit(item.id, item.version, DraftCommands.edit(draft, changed), snapshot)
         }
         if (result is ClientResult.Failure && result.error.code in EDIT_CONFLICTS) {
             reread(snapshot, item.id, result.error)
@@ -578,7 +566,7 @@ class ItemDetailPresenter internal constructor(
                             draft = ItemDraftRules.rebase(now.item ?: fresh, fresh, draft),
                             notice = DetailNoticeKind.CHANGED_ELSEWHERE, noticeError = conflict)
                     } else {
-                        dropPhoto()
+                        photos.drop()
                         // A VERSION 409 whose latest item cannot be edited ends the same way as a STATE 409.
                         now.copy(item = fresh, loading = false, error = null, saving = false, draft = null, fieldErrors = emptySet(), discardPrompt = false,
                             notice = DetailNoticeKind.SAVE_FAILED,
@@ -601,94 +589,9 @@ class ItemDetailPresenter internal constructor(
             onLoaded()
             return
         }
-        val fields = when (error.code) {
-            "CATEGORY_NOT_AVAILABLE" -> setOf(DraftField.CATEGORY)
-            "PURPOSE_NOT_AVAILABLE" -> setOf(DraftField.PURPOSE)
-            "MEDIA_NOT_AVAILABLE" -> setOf(DraftField.PHOTO)
-            "INVALID_WISHLIST_ITEM_INPUT" -> error.fields.mapNotNullTo(mutableSetOf()) { WIRE_FIELDS[it] }
-            else -> emptySet()
-        }
+        val fields = DraftCommands.fieldsOf(error)
         mutableState.value = if (fields.isNotEmpty()) now.copy(saving = false, fieldErrors = fields)
         else now.copy(saving = false, notice = DetailNoticeKind.SAVE_FAILED, noticeError = error)
-    }
-
-    private fun edit(draft: ItemDraft, changed: Set<DraftField>) = ItemEdit(
-        name = if (DraftField.NAME in changed) Change.Set(draft.name) else Change.Keep,
-        brand = brandChange(draft, changed),
-        categoryId = draft.category?.takeIf { DraftField.CATEGORY in changed }?.let { Change.Set(it.id) } ?: Change.Keep,
-        purposeId = purposeChange(draft, changed),
-        mediaId = mediaChange(draft, changed),
-    )
-
-    /** ITEM-07 always sends the name and the category (checked present by [ItemDraftRules.invalidFields]). */
-    private fun completion(draft: ItemDraft, changed: Set<DraftField>) = ManualCompletion(
-        name = draft.name,
-        categoryId = checkNotNull(draft.category).id,
-        brand = brandChange(draft, changed),
-        purposeId = purposeChange(draft, changed),
-        mediaId = mediaChange(draft, changed),
-    )
-
-    private fun brandChange(draft: ItemDraft, changed: Set<DraftField>): Change<String> = when {
-        DraftField.BRAND !in changed -> Change.Keep
-        app.wishlist.shared.domain.CategoryInputRules.isBlank(draft.brand) -> Change.Clear
-        else -> Change.Set(draft.brand)
-    }
-
-    private fun purposeChange(draft: ItemDraft, changed: Set<DraftField>): Change<String> = when {
-        DraftField.PURPOSE !in changed -> Change.Keep
-        else -> draft.purpose?.let { Change.Set(it.id) } ?: Change.Clear
-    }
-
-    private fun mediaChange(draft: ItemDraft, changed: Set<DraftField>): Change<String> {
-        if (DraftField.PHOTO !in changed) return Change.Keep
-        return when (val photo = draft.photo) {
-            PhotoDraft.Keep -> Change.Keep
-            PhotoDraft.Removed -> Change.Clear
-            is PhotoDraft.Picked -> photo.mediaId?.let { Change.Set(it) } ?: Change.Keep
-        }
-    }
-
-    // --- photo -----------------------------------------------------------------------------------
-
-    private fun startUpload() {
-        val bytes = photoBytes ?: return
-        photoJob?.cancel()
-        val token = ++photoToken
-        val snapshot = observedSession
-        mutableState.value.draft?.let { setDraft(it.copy(photo = PhotoDraft.Picked(token, PhotoUploadStatus.PREPARING, null, null))) }
-        photoJob = scope.launch {
-            val prepared = call { JpegPhoto.prepare(bytes.bytes) }
-            val photo = when (prepared) {
-                is ClientResult.Failure -> {
-                    commit(snapshot) { setPhoto(token, PhotoDraft.Picked(token, PhotoUploadStatus.FAILED, null, prepared.error)) }
-                    return@launch
-                }
-                is ClientResult.Success -> prepared.value
-            }
-            commit(snapshot) { setPhoto(token, PhotoDraft.Picked(token, PhotoUploadStatus.UPLOADING, null, null)) }
-            val result = call { uploadPhoto(photo, snapshot) }
-            commit(snapshot) {
-                setPhoto(token, when (result) {
-                    is ClientResult.Success -> PhotoDraft.Picked(token, PhotoUploadStatus.READY, result.value.id, null)
-                    is ClientResult.Failure -> PhotoDraft.Picked(token, PhotoUploadStatus.FAILED, null, result.error)
-                })
-            }
-        }
-    }
-
-    /** Publishes [photo] only while the draft still shows this pick ([token]). */
-    private fun setPhoto(token: Long, photo: PhotoDraft.Picked) {
-        val draft = mutableState.value.draft ?: return
-        if ((draft.photo as? PhotoDraft.Picked)?.token != token) return
-        setDraft(draft.copy(photo = photo))
-    }
-
-    /** Stops the upload of the current pick (its result is dropped; the server cleans an unused media). */
-    private fun dropPhoto() {
-        photoJob?.cancel(); photoJob = null
-        photoBytes = null
-        photoToken++
     }
 
     // --- helpers ---------------------------------------------------------------------------------
@@ -721,8 +624,7 @@ class ItemDetailPresenter internal constructor(
     }
 
     private fun exitEdit() {
-        dropPhoto()
-        beforePick = PhotoDraft.Keep
+        photos.reset()
         val s = mutableState.value
         mutableState.value = s.copy(draft = null, fieldErrors = emptySet(), discardPrompt = false,
             notice = s.notice.takeUnless { it in EDIT_NOTICES }, noticeError = s.noticeError.takeUnless { s.notice in EDIT_NOTICES })
@@ -735,8 +637,7 @@ class ItemDetailPresenter internal constructor(
         mutableState.value = if (keepEdit) {
             followed(base, saved)
         } else {
-            dropPhoto()
-            beforePick = PhotoDraft.Keep
+            photos.reset()
             base.copy(item = saved, draft = null, fieldErrors = emptySet(), discardPrompt = false)
         }
         onLoaded()
@@ -787,14 +688,9 @@ class ItemDetailPresenter internal constructor(
     }
 
     private companion object {
-        const val STATE_CONFLICT = "WISHLIST_ITEM_STATE_CONFLICT"
-        val EDIT_CONFLICTS = setOf("WISHLIST_ITEM_VERSION_CONFLICT", STATE_CONFLICT)
-        val RETRY_SAME_KEY = setOf(ErrorKind.NETWORK, ErrorKind.TIMEOUT, ErrorKind.SERVER)
+        const val STATE_CONFLICT = DraftCommands.STATE_CONFLICT
+        val EDIT_CONFLICTS = DraftCommands.EDIT_CONFLICTS
+        val RETRY_SAME_KEY = DraftCommands.RETRY_SAME_KEY
         val EDIT_NOTICES = setOf(DetailNoticeKind.SAVE_FAILED, DetailNoticeKind.CHANGED_ELSEWHERE, DetailNoticeKind.PHOTO_FAILED)
-        /** Server `details.fields` of ITEM-04/07 → the screen's fields. */
-        val WIRE_FIELDS = mapOf(
-            "name" to DraftField.NAME, "brand" to DraftField.BRAND, "categoryId" to DraftField.CATEGORY,
-            "purposeId" to DraftField.PURPOSE, "mediaId" to DraftField.PHOTO,
-        )
     }
 }
