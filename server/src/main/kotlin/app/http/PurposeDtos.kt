@@ -26,8 +26,8 @@ import kotlinx.serialization.Serializable
 internal fun Purpose.activityDto() = PurposeActivityDto(activityAt.toString(), activityKind.name)
 internal fun Purpose.toDto() = PurposeDetailDto(id.toString(), input.name, input.description, input.color.name, input.icon.name,
     candidateCount, membershipVersion, version, activityDto(), createdAt.toString(), updatedAt.toString(), allowedActions.map { it.name })
-/** B3 has no archive records; count is the real ARCHIVED purpose count and titles come from B10 records. */
-internal fun PurposePage.archiveSummary() = PurposeArchiveSummaryDto(archivedCount, emptyList())
+/** The archive entry of the purpose tab: record count and the newest record titles. */
+internal fun PurposePage.archiveSummary() = PurposeArchiveSummaryDto(archivedCount, recentArchiveTitles)
 
 internal fun PurposeListEntry.summaryDto(urls: MediaUrls): PurposeSummaryItemDto = purpose.let { p ->
     PurposeSummaryItemDto(p.id.toString(),p.input.name,p.input.color.name,p.input.icon.name,p.version,p.input.description,

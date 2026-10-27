@@ -1,5 +1,7 @@
 package app.purpose
 
+import app.archive.ArchiveLimits
+import app.archive.ArchiveRepository
 import app.persistence.MutationReceipts
 import app.persistence.OwnerStructureLock
 import app.persistence.ReceiptTarget
@@ -47,7 +49,8 @@ class PurposeService(private val dataSource: DataSource) {
             PurposePage(
                 projection, purposes.entries(c,owner,page,includePreviews=projection==PurposeProjection.SUMMARY),
                 if (rows.size > limit) page.last().let { PurposeCursorPosition(it.activityAt, it.id) } else null,
-                purposes.count(c, owner, "ACTIVE"), purposes.count(c, owner, "ARCHIVED"),
+                purposes.count(c, owner, "ACTIVE"), ArchiveRepository.count(c, owner).toInt(),
+                ArchiveRepository.recentTitles(c, owner, ArchiveLimits.RECENT_TITLES),
             )
         }
     }

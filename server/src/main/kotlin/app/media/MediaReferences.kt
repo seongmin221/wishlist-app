@@ -3,8 +3,7 @@ package app.media
 import java.time.Duration
 
 /**
- * The one place that decides whether a media row is still in use and whether cleanup may take it. B10 adds archive
- * snapshot references to [referenced].
+ * The one place that decides whether a media row is still in use and whether cleanup may take it.
  */
 object MediaReferences {
     private val grace = seconds(MediaLimits.CLEANUP_GRACE)
@@ -12,11 +11,12 @@ object MediaReferences {
 
     /**
      * A DELETED item keeps protecting its image for the grace period after its last change, so a missed release in an
-     * item deletion still leaves 24 hours before the object goes.
+     * item deletion still leaves 24 hours before the object goes. An archive snapshot protects its image on its own.
      */
-    fun referenced(alias: String) = """exists (select 1 from wishlist_items ref
+    fun referenced(alias: String) = """(exists (select 1 from wishlist_items ref
         where ref.owner_id=$alias.owner_id and ref.media_asset_id=$alias.id
-          and (ref.lifecycle_status in ('ACTIVE','ARCHIVED') or ref.updated_at > clock_timestamp() - $grace))"""
+          and (ref.lifecycle_status in ('ACTIVE','ARCHIVED') or ref.updated_at > clock_timestamp() - $grace))
+        or exists (select 1 from archive_items snap where snap.owner_id=$alias.owner_id and snap.media_asset_id=$alias.id))"""
 
     /** Per-status condition and the column its partial index orders by. */
     private fun branches(alias: String) = listOf(
