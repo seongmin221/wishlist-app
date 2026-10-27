@@ -23,6 +23,31 @@ class FakeItemStateTransitionTest {
         assertEquals(ErrorKind.NOT_FOUND, f.controls.delete("00000000-0000-4000-8000-000000000099").error().kind)
         f.login("B"); assertEquals(ErrorKind.NOT_FOUND, f.controls.delete(item.id).error().kind)
     }
+    // Debug/test controls apply the B7 rules but never consume a pending failNext/delayNext of the wire API.
+    @Test fun controls_leave_pending_injections_for_the_next_wire_call() = runTest {
+        val f = FakeFixture(); f.login(); val item = f.create(); f.finish(item)
+        val wire = FakeItemMutationRepository(f.store)
+        listOf(ApiId.ITEM_03, ApiId.ITEM_04, ApiId.ITEM_05, ApiId.ITEM_06, ApiId.ITEM_07, ApiId.ITEM_08)
+            .forEach { f.store.failNext(it, ClientError(ErrorKind.NETWORK)) }
+        f.store.delayNext(ApiId.ITEM_04, 10_000)
+        f.controls.edit(item.id, 2, ItemEdit(brand = Change.Set("Acme"))).successValue()
+        assertEquals(0L, testScheduler.currentTime)
+        // Their own outcomes follow the B7 rules; only the injections matter here.
+        f.controls.review(item.id, 3, ReviewDecision.CONFIRM)
+        f.controls.manualComplete(item.id, 4, "New", "C026")
+        f.controls.reanalyze(item.id, attempt)
+        f.controls.delete(item.id).successValue()
+        f.controls.delete(item.id).successValue()
+        listOf(
+            wire.edit(item.id, 3, ItemEdit(brand = Change.Clear)),
+            wire.delete(item.id),
+            wire.reanalyze(item.id, attempt),
+            wire.completeManually(item.id, 3, ManualCompletion("New", "C026")),
+            wire.decideReview(item.id, 3, ReviewCommand(ReviewDecision.CONFIRM)),
+            f.repository.get(item.id),
+        ).forEach { assertEquals(ErrorKind.NETWORK, it.error().kind) }
+        assertEquals(10_000L, testScheduler.currentTime)
+    }
     @Test fun simultaneous_edits_enforce_version_cas() = runTest {
         val f = FakeFixture(); f.login(); val item = f.create(); f.finish(item)
         val a = async { f.controls.edit(item.id, 2, ItemEdit(name = Change.Set("A"))) }

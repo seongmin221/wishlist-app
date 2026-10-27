@@ -64,7 +64,37 @@ CREATE TABLE local_submission (
     error_request_id TEXT, error_current_version INTEGER, error_retry_after_seconds INTEGER
 )"""
 
+private const val V3_ITEM_CACHE_PURPOSE_COLUMNS = """
+ALTER TABLE item_cache ADD COLUMN purpose_name TEXT;
+ALTER TABLE item_cache ADD COLUMN purpose_color_key TEXT;
+ALTER TABLE item_cache ADD COLUMN purpose_icon_key TEXT"""
+
 class SchemaMigrationTest {
+    @Test fun migratesV3ItemRowsToV4WithoutAMediaId() {
+        val path = newTestDbPath()
+        openRawDriver(path).use { raw ->
+            raw.execute(null, V2_LOCAL_SUBMISSION_DDL, 0)
+            raw.execute(null, "CREATE TABLE app_state (key TEXT NOT NULL PRIMARY KEY, value TEXT NOT NULL)", 0)
+            raw.execute(null, V1_ITEM_CACHE_DDL, 0)
+            V3_ITEM_CACHE_PURPOSE_COLUMNS.split(';').forEach { raw.execute(null, it.trim(), 0) }
+            raw.execute(
+                null,
+                """INSERT INTO item_cache VALUES ('A','$itemId',4,'$UUID_A','https://shop.example/x','Name','https://img.example/a.jpg',NULL,NULL,NULL,NULL,NULL,NULL,'AI',
+                    'C026','USER',NULL,'음향','G01','PUBLIC','P1','USER','READY',NULL,'PENDING','ACTIVE','NONE',
+                    '2026-10-07T00:00:00Z','2026-10-07T00:00:01Z',NULL,'EDIT,DELETE','2026-10-06T23:59:59Z','목적','CORAL','HEART')""",
+                0,
+            )
+            raw.execute(null, "PRAGMA user_version = 3", 0)
+        }
+        openTestDriver(path).use { driver ->
+            val row = WishlistDatabase(driver).wishlistQueries.selectItem("A", itemId).executeAsOne()
+            assertEquals(null, row.product_image_media_id)
+            assertEquals("https://img.example/a.jpg" to "AI", row.product_image_url to row.product_image_source)
+            assertEquals(listOf<String?>("목적", "CORAL", "HEART"), listOf(row.purpose_name, row.purpose_color_key, row.purpose_icon_key))
+        }
+        deleteTestDb(path)
+    }
+
     @Test fun migratesV2ItemRowsToV3WithNullPurposeDisplay() {
         val path = newTestDbPath()
         openRawDriver(path).use { raw ->
@@ -92,7 +122,7 @@ class SchemaMigrationTest {
         deleteTestDb(path)
     }
 
-    @Test fun migratesV1AllTheWayToV3() {
+    @Test fun migratesV1AllTheWayToV4() {
         val path = newTestDbPath()
         openRawDriver(path).use { raw ->
             raw.execute(null, V1_LOCAL_SUBMISSION_DDL, 0)
@@ -105,8 +135,8 @@ class SchemaMigrationTest {
                 while (c.next().value) columns += c.getString(1)!!
                 app.cash.sqldelight.db.QueryResult.Unit
             }, 0)
-            assertEquals(listOf("purpose_name", "purpose_color_key", "purpose_icon_key"), columns.takeLast(3))
-            assertEquals(3L, WishlistDatabase.Schema.version)
+            assertEquals(listOf("purpose_name", "purpose_color_key", "purpose_icon_key", "product_image_media_id"), columns.takeLast(4))
+            assertEquals(4L, WishlistDatabase.Schema.version)
         }
         deleteTestDb(path)
     }

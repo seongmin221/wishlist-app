@@ -16,6 +16,8 @@ import app.wishlist.shared.data.fake.FakeHomeRepository
 import app.wishlist.shared.data.fake.FakeItemListRepository
 import app.wishlist.shared.data.fake.FakeItemMutationRepository
 import app.wishlist.shared.data.fake.FakeItemRepository
+import app.wishlist.shared.data.fake.FakeMediaObjectStore
+import app.wishlist.shared.data.fake.FakeMediaRepository
 import app.wishlist.shared.data.fake.FakeStore
 import app.wishlist.shared.data.local.CachedGetItemRepository
 import app.wishlist.shared.data.local.CachedHomeRepository
@@ -33,6 +35,9 @@ import app.wishlist.shared.data.remote.RemoteHomeRepository
 import app.wishlist.shared.data.remote.RemoteItemListRepository
 import app.wishlist.shared.data.remote.RemoteItemMutationRepository
 import app.wishlist.shared.data.remote.RemoteItemRepository
+import app.wishlist.shared.data.remote.RemoteMediaObjectStore
+import app.wishlist.shared.data.remote.RemoteMediaRepository
+import app.wishlist.shared.data.remote.createUploadHttpClient
 import app.wishlist.shared.data.remote.createWishlistHttpClient
 import app.wishlist.shared.repository.CatalogRepository
 import app.wishlist.shared.repository.PurposeRepository
@@ -44,6 +49,8 @@ import app.wishlist.shared.repository.HomeRepository
 import app.wishlist.shared.repository.LocalStore
 import app.wishlist.shared.repository.SnapshotCreateItemRepository
 import app.wishlist.shared.repository.SnapshotItemMutationRepository
+import app.wishlist.shared.repository.MediaObjectStore
+import app.wishlist.shared.repository.SnapshotMediaRepository
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngine
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -168,6 +175,10 @@ internal val ITEM_03_DELEGATE = named("ITEM_03")
 internal val ITEM_02_DELEGATE = named("ITEM_02")
 internal val HOME_DELEGATE = named("HOME")
 internal val ITEM_MUTATION_DELEGATE = named("ITEM_MUTATIONS")
+internal val MEDIA_DELEGATE = named("MEDIA")
+
+/** The plain HTTP client of signed storage PUTs (no auth, no JSON). */
+private val UPLOAD_CLIENT = named("UPLOAD_CLIENT")
 
 /**
  * The runtime graph. Every component gets the one [MutableAuthSession] of this graph. Fake parts
@@ -251,6 +262,24 @@ private fun coreModule(env: RuntimeEnvironment, storeLease: StoreLease) = module
         )
     }
     single<SnapshotItemMutationRepository> { CachedItemMutationRepository(get(ITEM_MUTATION_DELEGATE), get(), get(), get()) }
+    // MEDIA-01/02 each follow their own binding. The signed PUT goes to the store that issues the
+    // targets, so it follows MEDIA-01 (Fake targets are Fake URLs; Remote ones are storage URLs).
+    single<SnapshotMediaRepository>(MEDIA_DELEGATE) {
+        RoutedMediaRepository(mediaBackend(env.bindings.backendOf(ApiId.MEDIA_01)), mediaBackend(env.bindings.backendOf(ApiId.MEDIA_02)))
+    }
+    single<MediaObjectStore> {
+        when (env.bindings.backendOf(ApiId.MEDIA_01)) {
+            Backend.FAKE -> get<FakeMediaObjectStore>()
+            Backend.REMOTE -> get<RemoteMediaObjectStore>()
+            Backend.UNAVAILABLE -> UnavailableMediaObjectStore
+        }
+    }
+}
+
+private fun Scope.mediaBackend(backend: Backend): SnapshotMediaRepository = when (backend) {
+    Backend.FAKE -> get<FakeMediaRepository>()
+    Backend.REMOTE -> get<RemoteMediaRepository>()
+    Backend.UNAVAILABLE -> UnavailableMediaRepository
 }
 
 private fun Scope.mutationBackend(backend: Backend): SnapshotItemMutationRepository = when (backend) {
@@ -287,6 +316,8 @@ private fun fakeModule() = module {
     single { FakeItemListRepository(get()) }
     single { FakeHomeRepository(get()) }
     single { FakeItemMutationRepository(get()) }
+    single { FakeMediaRepository(get()) }
+    single { FakeMediaObjectStore(get()) }
 }
 
 private fun remoteModule(env: RuntimeEnvironment, remote: RemoteConfig) = module {
@@ -301,6 +332,10 @@ private fun remoteModule(env: RuntimeEnvironment, remote: RemoteConfig) = module
     single { RemoteItemListRepository(get(), get()) }
     single { RemoteHomeRepository(get(), get()) }
     single { RemoteItemMutationRepository(get(), get()) }
+    single { RemoteMediaRepository(get(), get()) }
+    // A separate client on the same engine: the signed PUT never carries the account's token.
+    single<HttpClient>(UPLOAD_CLIENT) { get<ResourceRegistry>().register(createUploadHttpClient(get())) { it.close() } }
+    single { RemoteMediaObjectStore(get(UPLOAD_CLIENT)) }
 }
 
 /** Item API implementation for one explicit binding (FakeItemRepository/RemoteItemRepository implement both). */
@@ -313,8 +348,8 @@ private inline fun <reified T : Any> Scope.itemBackend(backend: Backend): T = wh
 /** The backend a resolved item delegate actually is (the verification target, not the bindings). */
 internal fun backendOf(delegate: Any): Backend = when (delegate) {
     is FakePurposeRepository, is FakeItemRepository, is FakeCategoryRepository, is FakeItemListRepository, is FakeHomeRepository,
-    is FakeItemMutationRepository -> Backend.FAKE
+    is FakeItemMutationRepository, is FakeMediaRepository -> Backend.FAKE
     is RemotePurposeRepository, is RemoteItemRepository, is RemoteCategoryRepository, is RemoteItemListRepository, is RemoteHomeRepository,
-    is RemoteItemMutationRepository -> Backend.REMOTE
+    is RemoteItemMutationRepository, is RemoteMediaRepository -> Backend.REMOTE
     else -> Backend.UNAVAILABLE
 }

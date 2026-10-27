@@ -3,6 +3,7 @@ package app.wishlist.shared.data.fake
 
 import app.wishlist.shared.core.*
 import app.wishlist.shared.domain.CategoryInputRules
+import app.wishlist.shared.domain.JpegPhoto
 import app.wishlist.shared.domain.PurposeInputRules
 import app.wishlist.shared.domain.evaluateItem
 import app.wishlist.shared.domain.homeActionGroup
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
@@ -26,8 +28,17 @@ import kotlin.uuid.Uuid
  * Analysis advances only through explicit controls, never on a timer.
  */
 internal class FakeStore(private val session: AuthSession, private val clock: Clock, private val ids: IdGenerator) {
-    /** [heldAnalysis]: a seeded board card that stays PROCESSING; [completeDueAnalyses] skips it. */
-    private data class Entry(var item: WishlistItem, var analysisGeneration: Int = 1, val heldAnalysis: Boolean = false)
+    /**
+     * [heldAnalysis]: a seeded board card that stays PROCESSING; [completeDueAnalyses] skips it.
+     * [analysisImageUrl]: the image analysis found (server `product_image_url`), kept apart from the
+     * shown image so clearing a user photo goes back to it.
+     */
+    private data class Entry(
+        var item: WishlistItem,
+        var analysisGeneration: Int = 1,
+        val heldAnalysis: Boolean = false,
+        val analysisImageUrl: String? = item.product.imageUrl.takeIf { item.product.imageMediaId == null },
+    )
     private class OwnerStore {
         val entries = mutableMapOf<String, Entry>()
         val submissionIds = mutableMapOf<String, String>()
@@ -43,6 +54,9 @@ internal class FakeStore(private val session: AuthSession, private val clock: Cl
         val purposeCreations = mutableListOf<Instant>()
         /** ITEM-06 receipts by idempotency key: (item ID, start time); kept while the account's data is. */
         val reanalysisReceipts = mutableMapOf<String, Pair<String, Instant>>()
+        /** B6 media by ID and MEDIA-01 receipts by idempotency key (never expire). */
+        val media = mutableMapOf<String, FakeMediaRow>()
+        val mediaReceipts = mutableMapOf<String, String>()
         var seeded = false
         /** The board seed's first leaf (DEBUG analysis files items there); null before seeding. */
         var firstSeedLeaf: String? = null
@@ -52,6 +66,10 @@ internal class FakeStore(private val session: AuthSession, private val clock: Cl
     private val mutex = Mutex()
     private val owners = mutableMapOf<String, OwnerStore>()
     private val injections = MutableStateFlow<Map<ApiId, Injection>>(emptyMap())
+    /** Every owner's media by ID: the signed PUT and the display URL name a media, not an account. */
+    private val mediaIndex = mutableMapOf<String, FakeMediaRow>()
+    /** READY objects by media ID, readable without the store lock (DEBUG image hosts). */
+    private val displayObjects = MutableStateFlow<Map<String, ByteArray>>(emptyMap())
 
     fun failNext(apiId: ApiId, error: ClientError) {
         injections.update { it + (apiId to (it[apiId] ?: Injection()).copy(error = error)) }
@@ -61,14 +79,19 @@ internal class FakeStore(private val session: AuthSession, private val clock: Cl
         injections.update { it + (apiId to (it[apiId] ?: Injection()).copy(millis = millis)) }
     }
 
-    /** [expected]: the snapshot the call is for (default: the current one); a stale one touches no owner. */
+    /**
+     * [expected]: the snapshot the call is for (default: the current one); a stale one touches no owner.
+     * [control]: a debug/test control running the API's rules; it leaves a pending failNext/delayNext
+     * of [apiId] for the next wire call.
+     */
     private suspend fun <T> request(
         apiId: ApiId?,
         expected: SessionSnapshot? = null,
+        control: Boolean = false,
         operation: (OwnerStore) -> ClientResult<T>,
     ): ClientResult<T> {
         val snapshot = expected ?: session.state.value
-        val injection = if (apiId == null) null else injections.getAndUpdate { it - apiId }[apiId]
+        val injection = if (apiId == null || control) null else injections.getAndUpdate { it - apiId }[apiId]
         if (injection != null && injection.millis > 0) delay(injection.millis)
         val result = session.withCurrent(snapshot) {
             mutex.withLock {
@@ -112,7 +135,7 @@ internal class FakeStore(private val session: AuthSession, private val clock: Cl
         }
     }
 
-    suspend fun get(id: String): ClientResult<WishlistItem> = request(ApiId.ITEM_03) { owner ->
+    suspend fun get(id: String, control: Boolean = false): ClientResult<WishlistItem> = request(ApiId.ITEM_03, control = control) { owner ->
         val key = canonicalUuidOrNull(id) ?: return@request invalidItemId()
         val item = owner.entries[key]?.item
         if (item == null || item.lifecycleStatus == LifecycleStatus.DELETED) notFound()
@@ -257,8 +280,10 @@ internal class FakeStore(private val session: AuthSession, private val clock: Cl
         data class Review(val decision: ReviewDecision) : Command
     }
 
-    suspend fun editItem(id: String, expectedVersion: Int, edit: ItemEdit, expected: SessionSnapshot? = null): ClientResult<WishlistItem> =
-        request(ApiId.ITEM_04, expected) { owner ->
+    suspend fun editItem(
+        id: String, expectedVersion: Int, edit: ItemEdit, expected: SessionSnapshot? = null, control: Boolean = false,
+    ): ClientResult<WishlistItem> =
+        request(ApiId.ITEM_04, expected, control) { owner ->
             if (canonicalUuidOrNull(id) == null) return@request invalidItemId()
             // A PATCH without any edit field is a structural error: no field names.
             if (edit.isEmpty) return@request invalidInput(emptySet())
@@ -267,8 +292,10 @@ internal class FakeStore(private val session: AuthSession, private val clock: Cl
                 Changes(edit.name, edit.brand, edit.categoryId, edit.purposeId, edit.mediaId))
         }
 
-    suspend fun completeManually(id: String, expectedVersion: Int, completion: ManualCompletion, expected: SessionSnapshot? = null): ClientResult<WishlistItem> =
-        request(ApiId.ITEM_07, expected) { owner ->
+    suspend fun completeManually(
+        id: String, expectedVersion: Int, completion: ManualCompletion, expected: SessionSnapshot? = null, control: Boolean = false,
+    ): ClientResult<WishlistItem> =
+        request(ApiId.ITEM_07, expected, control) { owner ->
             if (canonicalUuidOrNull(id) == null) return@request invalidItemId()
             val category = Change.Set(completion.categoryId)
             invalidBody(expectedVersion, category, completion.purposeId, completion.mediaId)?.let { return@request it }
@@ -276,8 +303,10 @@ internal class FakeStore(private val session: AuthSession, private val clock: Cl
                 Changes(Change.Set(completion.name), completion.brand, category, completion.purposeId, completion.mediaId))
         }
 
-    suspend fun decideReview(id: String, expectedVersion: Int, command: ReviewCommand, expected: SessionSnapshot? = null): ClientResult<WishlistItem> =
-        request(ApiId.ITEM_08, expected) { owner ->
+    suspend fun decideReview(
+        id: String, expectedVersion: Int, command: ReviewCommand, expected: SessionSnapshot? = null, control: Boolean = false,
+    ): ClientResult<WishlistItem> =
+        request(ApiId.ITEM_08, expected, control) { owner ->
             if (canonicalUuidOrNull(id) == null) return@request invalidItemId()
             invalidBody(expectedVersion, command.categoryId, command.purposeId, Change.Keep)?.let { return@request it }
             mutate(owner, id, expectedVersion, ItemAction.REVIEW, Command.Review(command.decision),
@@ -285,7 +314,8 @@ internal class FakeStore(private val session: AuthSession, private val clock: Cl
         }
 
     /** ITEM-05 (no version): ACTIVE, PROCESSING included, becomes a tombstone; deleting a tombstone again succeeds. */
-    suspend fun delete(id: String, expected: SessionSnapshot? = null): ClientResult<Unit> = request(ApiId.ITEM_05, expected) { owner ->
+    suspend fun delete(id: String, expected: SessionSnapshot? = null, control: Boolean = false): ClientResult<Unit> =
+        request(ApiId.ITEM_05, expected, control) { owner ->
         if (canonicalUuidOrNull(id) == null) return@request invalidItemId()
         val entry = owner.entry(id) ?: return@request notFound()
         val item = entry.item
@@ -303,8 +333,10 @@ internal class FakeStore(private val session: AuthSession, private val clock: Cl
      * A new attempt needs ACTIVE + FAILED_RETRYABLE + no manual completion and the owner's budget
      * (10 starts in the last 60 seconds); it starts a new generation and keeps user values and review.
      */
-    suspend fun reanalyze(id: String, idempotencyKey: String, expected: SessionSnapshot? = null): ClientResult<WishlistItem> =
-        request(ApiId.ITEM_06, expected) { owner ->
+    suspend fun reanalyze(
+        id: String, idempotencyKey: String, expected: SessionSnapshot? = null, control: Boolean = false,
+    ): ClientResult<WishlistItem> =
+        request(ApiId.ITEM_06, expected, control) { owner ->
             val itemKey = canonicalUuidOrNull(id) ?: return@request invalidItemId()
             val key = canonicalUuidOrNull(idempotencyKey) ?: return@request failure(ErrorKind.VALIDATION, "INVALID_IDEMPOTENCY_KEY")
             owner.reanalysisReceipts[key]?.let { (target, _) ->
@@ -346,15 +378,20 @@ internal class FakeStore(private val session: AuthSession, private val clock: Cl
         val item = entry.item
         if (item.version != expectedVersion) return failure(ErrorKind.CONFLICT, "WISHLIST_ITEM_VERSION_CONFLICT", currentVersion = item.version)
         if (required !in evaluateItem(item).allowedActions) return stateConflict(item)
-        val plan = plan(owner, item, changes, command)
+        val plan = plan(owner, item, changes, command, entry.analysisImageUrl)
         val invalidText = plan.textFields.filterTo(mutableSetOf()) { field ->
             !validItemText(if (field == "name") plan.next.product.name else plan.next.product.brand)
         }
         if (invalidText.isNotEmpty()) return invalidInput(invalidText)
         plan.categoryToCheck?.let { if (FakeTaxonomy.leaf(it) == null && owner.custom(it) == null) return failure(ErrorKind.CONFLICT, "CATEGORY_NOT_AVAILABLE") }
         plan.purposeToCheck?.let { if (it !in owner.purposeRows) return failure(ErrorKind.CONFLICT, "PURPOSE_NOT_AVAILABLE") }
-        // C8 Task 1: the Fake has no media store yet, so no media ID can be linked.
-        plan.mediaToLink?.let { return failure(ErrorKind.CONFLICT, "MEDIA_NOT_AVAILABLE") }
+        // Server `validateReferences`: the owner's READY media that no other live item uses.
+        plan.mediaToLink?.let { id ->
+            val usedByOther = owner.entries.values.any {
+                it.item.id != item.id && it.item.lifecycleStatus != LifecycleStatus.DELETED && it.item.product.imageMediaId == id
+            }
+            if (owner.media[id]?.status != FakeMediaStatus.READY || usedByOther) return failure(ErrorKind.CONFLICT, "MEDIA_NOT_AVAILABLE")
+        }
         // Manual completion always records its time, even over values a prior edit already stored.
         if (plan.next == item && command != Command.ManualCompletion) return ClientResult.Success(single(owner, item))
         val written = if (command == Command.ManualCompletion) plan.next.copy(manualCompletionAt = clock.now()) else plan.next
@@ -370,7 +407,7 @@ internal class FakeStore(private val session: AuthSession, private val clock: Cl
      * checked. Purpose Clear on an unassigned/AI purpose records "no purpose" as the user's (USER).
      * Manual completion records name and category as USER even when unchanged.
      */
-    private fun plan(owner: OwnerStore, item: WishlistItem, changes: Changes, command: Command): Plan {
+    private fun plan(owner: OwnerStore, item: WishlistItem, changes: Changes, command: Command, analysisImageUrl: String?): Plan {
         val forceUser = command == Command.ManualCompletion
         var next = item
         val text = mutableSetOf<String>()
@@ -401,13 +438,18 @@ internal class FakeStore(private val session: AuthSession, private val clock: Cl
                 next = next.copy(purpose = target?.let { purpose(owner, it, ValueSource.USER) } ?: ItemPurpose(null, ValueSource.USER))
             }
         }
+        // A linked photo shows its display URL; clearing it goes back to the analysis image (server view mapper).
         var mediaToLink: String? = null
         if (changes.media != Change.Keep) {
             val target = (changes.media as? Change.Set)?.value?.let { canonicalUuidOrNull(it) ?: it }
             if (target != item.product.imageMediaId) {
                 mediaToLink = target
-                if (target == null) next = next.copy(product = next.product.copy(imageMediaId = null,
-                    imageSource = if (next.product.imageUrl == null) null else ValueSource.AI))
+                next = next.copy(product = if (target != null) {
+                    next.product.copy(imageUrl = fakeDisplayUrl(target), imageMediaId = target, imageSource = ValueSource.USER)
+                } else {
+                    next.product.copy(imageUrl = analysisImageUrl, imageMediaId = null,
+                        imageSource = if (analysisImageUrl == null) null else ValueSource.AI)
+                })
             }
         }
         val review = when (command) {
@@ -504,7 +546,8 @@ internal class FakeStore(private val session: AuthSession, private val clock: Cl
         ClientResult.Success(CategoryCatalog(scope, FakeTaxonomy.VERSION, groups, liveCustomCount(owner), CUSTOM_LIMIT))
     }
 
-    suspend fun customCategory(id: String): ClientResult<CustomCategoryDetail> = request(ApiId.CAT_02) { owner ->
+    suspend fun customCategory(id: String, control: Boolean = false): ClientResult<CustomCategoryDetail> =
+        request(ApiId.CAT_02, control = control) { owner ->
         if (canonicalUuidOrNull(id) == null) return@request failure(ErrorKind.VALIDATION, "INVALID_CATEGORY_ID")
         val custom = owner.custom(id) ?: return@request categoryNotFound()
         ClientResult.Success(detail(owner, custom))
@@ -541,7 +584,8 @@ internal class FakeStore(private val session: AuthSession, private val clock: Cl
     }
 
     /** Server `CategoryService.patch` order: found → version → any change → input → no-op → duplicate. */
-    suspend fun updateCategory(id: String, expectedVersion: Int, patch: CategoryPatch): ClientResult<CustomCategoryDetail> = request(ApiId.CAT_04) { owner ->
+    suspend fun updateCategory(id: String, expectedVersion: Int, patch: CategoryPatch, control: Boolean = false): ClientResult<CustomCategoryDetail> =
+        request(ApiId.CAT_04, control = control) { owner ->
         if (canonicalUuidOrNull(id) == null) return@request failure(ErrorKind.VALIDATION, "INVALID_CATEGORY_ID")
         val custom = owner.custom(id) ?: return@request categoryNotFound()
         if (custom.version != expectedVersion)
@@ -759,6 +803,123 @@ internal class FakeStore(private val session: AuthSession, private val clock: Cl
     private fun failure(kind: ErrorKind, code: String? = null, currentVersion: Int? = null, fields: Set<String> = emptySet()) =
         ClientResult.Failure(ClientError(kind, code, currentVersion = currentVersion, fields = fields))
 
+    // ---- B6 MEDIA-01/02 and the signed PUT (server MediaService order). PENDING lasts 15 minutes;
+    // each owner may hold 10 live PENDING intents; receipts never expire. The client never deletes
+    // media: the server's cleanup of unreferenced media is not modelled. ----
+
+    /**
+     * MEDIA-01: key 400 -> body shape 422 -> receipt (other body: IDEMPOTENCY_KEY_REUSED; same body:
+     * the row's answer, replayed) -> value rules 422 -> live PENDING limit 429 -> new PENDING row.
+     */
+    suspend fun createMediaIntent(spec: MediaUploadSpec, idempotencyKey: String, expected: SessionSnapshot? = null): ClientResult<FakeMediaIntent> =
+        request(ApiId.MEDIA_01, expected) { owner ->
+            val key = canonicalUuidOrNull(idempotencyKey) ?: return@request failure(ErrorKind.VALIDATION, "INVALID_IDEMPOTENCY_KEY")
+            val shape = buildSet {
+                if (spec.byteSize <= 0) add("byteSize")
+                if (spec.width <= 0) add("width")
+                if (spec.height <= 0) add("height")
+            }
+            if (shape.isNotEmpty()) return@request failure(ErrorKind.VALIDATION, "INVALID_MEDIA_REQUEST", fields = shape)
+            owner.mediaReceipts[key]?.let { id ->
+                val row = owner.media.getValue(id)
+                if (row.declared != spec) return@request failure(ErrorKind.CONFLICT, "IDEMPOTENCY_KEY_REUSED")
+                return@request mediaView(row).map { FakeMediaIntent(it, replayed = true) }
+            }
+            when {
+                spec.contentType != JpegPhoto.CONTENT_TYPE -> return@request failure(ErrorKind.VALIDATION, "UNSUPPORTED_MEDIA_TYPE")
+                spec.byteSize > JpegPhoto.MAX_BYTES -> return@request failure(ErrorKind.VALIDATION, "MEDIA_TOO_LARGE")
+                spec.width > JpegPhoto.MAX_EDGE || spec.height > JpegPhoto.MAX_EDGE ->
+                    return@request failure(ErrorKind.VALIDATION, "MEDIA_DIMENSIONS_EXCEEDED")
+            }
+            val now = clock.now()
+            val live = owner.media.values.filter { it.status == FakeMediaStatus.PENDING && it.expiresAt > now }
+            if (live.size >= MEDIA_PENDING_LIMIT) {
+                val wait = (live.minOf { it.expiresAt } - now).inWholeNanoseconds
+                return@request ClientResult.Failure(ClientError(ErrorKind.RATE_LIMITED, "MEDIA_UPLOAD_LIMIT_REACHED",
+                    retryAfterSeconds = maxOf(1L, (wait + 999_999_999) / 1_000_000_000)))
+            }
+            val id = Uuid.parse(ids.newId()).toString()
+            check(id !in mediaIndex) { "IdGenerator returned an existing media ID" }
+            val row = FakeMediaRow(id, spec, now + MEDIA_UPLOAD_VALIDITY)
+            owner.media[id] = row
+            owner.mediaReceipts[key] = id
+            mediaIndex[id] = row
+            mediaView(row).map { FakeMediaIntent(it, replayed = false) }
+        }
+
+    /**
+     * MEDIA-02: id 400 -> 404 (missing or another owner's) -> a settled or expired row answers as it
+     * is -> no object 409 MEDIA_OBJECT_MISSING -> the server's checks over the stored object (READY,
+     * or FAILED with the reason; a failed object is removed and leaves the PENDING budget).
+     */
+    suspend fun completeMedia(id: String, expected: SessionSnapshot? = null): ClientResult<MediaAsset> =
+        request(ApiId.MEDIA_02, expected) { owner ->
+            val key = canonicalUuidOrNull(id) ?: return@request failure(ErrorKind.VALIDATION, "INVALID_MEDIA_ID")
+            val row = owner.media[key] ?: return@request failure(ErrorKind.NOT_FOUND, "MEDIA_NOT_FOUND")
+            if (row.status != FakeMediaStatus.PENDING || row.expiresAt <= clock.now()) return@request mediaView(row)
+            val stored = row.stored ?: return@request failure(ErrorKind.CONFLICT, "MEDIA_OBJECT_MISSING")
+            val reason = JpegPhoto.verify(stored, row.storedContentType, row.declared.byteSize, row.declared.width, row.declared.height)
+            if (reason == null) {
+                row.status = FakeMediaStatus.READY
+                displayObjects.update { it + (row.id to stored) }
+            } else {
+                row.status = FakeMediaStatus.FAILED
+                row.failureReason = reason
+                row.stored = null
+            }
+            mediaView(row)
+        }
+
+    /**
+     * The signed PUT to [url] (`https://media.wishlist.invalid/upload/{id}`): no account, like object
+     * storage. Unknown target 404 (NOT_FOUND), expired signature 403 (INVALID_RESPONSE), empty body
+     * 400 (VALIDATION), over 5,242,880 bytes 413 (INVALID_RESPONSE), an object already there 412
+     * (CONFLICT `OBJECT_EXISTS`, never overwritten).
+     */
+    suspend fun putMediaObject(url: String, contentType: String?, bytes: ByteArray): ClientResult<Unit> = mutex.withLock {
+        val row = url.removePrefixOrNull(FAKE_MEDIA_UPLOAD)?.let(mediaIndex::get)
+            ?: return@withLock failure(ErrorKind.NOT_FOUND)
+        when {
+            clock.now() >= row.expiresAt -> failure(ErrorKind.INVALID_RESPONSE)
+            bytes.isEmpty() -> failure(ErrorKind.VALIDATION)
+            bytes.size > JpegPhoto.MAX_BYTES -> failure(ErrorKind.INVALID_RESPONSE)
+            row.stored != null -> failure(ErrorKind.CONFLICT, OBJECT_EXISTS)
+            else -> {
+                row.stored = bytes.copyOf()
+                row.storedContentType = contentType
+                ClientResult.Success(Unit)
+            }
+        }
+    }
+
+    /** The READY object behind a Fake display URL (DEBUG image hosts); null for anything else. Lock-free. */
+    fun mediaBytes(url: String): ByteArray? =
+        url.removePrefixOrNull(FAKE_MEDIA_DISPLAY)?.let { displayObjects.value[it] }?.copyOf()
+
+    /** The row's MEDIA-01/02 answer (server `MediaService.view`). */
+    private fun mediaView(row: FakeMediaRow): ClientResult<MediaAsset> {
+        val spec = row.declared
+        return when (row.status) {
+            FakeMediaStatus.READY ->
+                ClientResult.Success(MediaAsset(row.id, MediaStatus.READY, spec.byteSize, spec.width, spec.height, null, fakeDisplayUrl(row.id)))
+            FakeMediaStatus.FAILED -> ClientResult.Failure(ClientError(ErrorKind.VALIDATION, "MEDIA_INVALID_IMAGE", reason = row.failureReason))
+            FakeMediaStatus.PENDING -> if (row.expiresAt <= clock.now()) {
+                failure(ErrorKind.CONFLICT, "MEDIA_UPLOAD_EXPIRED")
+            } else {
+                ClientResult.Success(MediaAsset(row.id, MediaStatus.PENDING, spec.byteSize, spec.width, spec.height,
+                    MediaUploadTarget(FAKE_MEDIA_UPLOAD + row.id, FAKE_UPLOAD_HEADERS, row.expiresAt), null))
+            }
+        }
+    }
+
+    private fun <T, R> ClientResult<T>.map(transform: (T) -> R): ClientResult<R> = when (this) {
+        is ClientResult.Failure -> this
+        is ClientResult.Success -> ClientResult.Success(transform(value))
+    }
+
+    private fun String.removePrefixOrNull(prefix: String): String? =
+        if (startsWith(prefix)) canonicalUuidOrNull(removePrefix(prefix)) else null
+
     private companion object {
         const val HOME_QUERY = "INVALID_HOME_QUERY"
         const val HOME_PREVIEWS = 4
@@ -769,6 +930,13 @@ internal class FakeStore(private val session: AuthSession, private val clock: Cl
         const val ITEM_TEXT_LIMIT = 200
         const val REANALYSIS_PER_WINDOW = 10
         val REANALYSIS_WINDOW = 60.seconds
+        const val MEDIA_PENDING_LIMIT = 10
+        val MEDIA_UPLOAD_VALIDITY = 15.minutes
+        /** The signed headers of a GCS create-only PUT (server `MediaKeys.uploadHeaders`). */
+        val FAKE_UPLOAD_HEADERS = mapOf(
+            "Content-Type" to JpegPhoto.CONTENT_TYPE, "x-goog-if-generation-match" to "0",
+            "x-goog-content-length-range" to "1,${JpegPhoto.MAX_BYTES}",
+        )
     }
 }
 

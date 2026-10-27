@@ -21,6 +21,8 @@ import app.wishlist.shared.repository.HomeRepository
 import app.wishlist.shared.repository.LocalStore
 import app.wishlist.shared.repository.SnapshotCreateItemRepository
 import app.wishlist.shared.repository.SnapshotItemMutationRepository
+import app.wishlist.shared.repository.MediaObjectStore
+import app.wishlist.shared.repository.SnapshotMediaRepository
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.time.Instant
 
@@ -320,4 +322,44 @@ internal class GatedItemMutationRepository(
         gated { delegate.completeManually(id, expectedVersion, completion, expected) }
     override suspend fun decideReview(id: String, expectedVersion: Int, command: ReviewCommand, expected: SessionSnapshot) =
         gated { delegate.decideReview(id, expectedVersion, command, expected) }
+}
+
+/** The UNAVAILABLE backend for MEDIA-01/02. */
+internal object UnavailableMediaRepository : SnapshotMediaRepository {
+    override suspend fun createUploadIntent(spec: MediaUploadSpec, idempotencyKey: String): ClientResult<MediaAsset> = unavailable(API_UNAVAILABLE)
+    override suspend fun complete(mediaId: String): ClientResult<MediaAsset> = unavailable(API_UNAVAILABLE)
+    override suspend fun createUploadIntent(spec: MediaUploadSpec, idempotencyKey: String, expected: SessionSnapshot): ClientResult<MediaAsset> =
+        unavailable(API_UNAVAILABLE)
+    override suspend fun complete(mediaId: String, expected: SessionSnapshot): ClientResult<MediaAsset> = unavailable(API_UNAVAILABLE)
+}
+
+/** No upload target can exist without MEDIA-01 (or after close). */
+internal object UnavailableMediaObjectStore : MediaObjectStore {
+    override suspend fun put(target: MediaUploadTarget, bytes: ByteArray): ClientResult<Unit> = unavailable(API_UNAVAILABLE)
+}
+
+/** MEDIA-01 and MEDIA-02 may be bound to different backends; each call uses its own API's delegate. */
+internal class RoutedMediaRepository(
+    internal val intent: SnapshotMediaRepository,
+    internal val completion: SnapshotMediaRepository,
+) : SnapshotMediaRepository {
+    override suspend fun createUploadIntent(spec: MediaUploadSpec, idempotencyKey: String) = intent.createUploadIntent(spec, idempotencyKey)
+    override suspend fun complete(mediaId: String) = completion.complete(mediaId)
+    override suspend fun createUploadIntent(spec: MediaUploadSpec, idempotencyKey: String, expected: SessionSnapshot) =
+        intent.createUploadIntent(spec, idempotencyKey, expected)
+    override suspend fun complete(mediaId: String, expected: SessionSnapshot) = completion.complete(mediaId, expected)
+}
+
+internal class GatedMediaRepository(
+    private val ready: StateFlow<Boolean>,
+    internal val delegate: SnapshotMediaRepository,
+) : SnapshotMediaRepository {
+    private inline fun <T> gated(block: () -> ClientResult<T>): ClientResult<T> = if (ready.value) block() else unavailable(RUNTIME_NOT_READY)
+
+    override suspend fun createUploadIntent(spec: MediaUploadSpec, idempotencyKey: String) =
+        gated { delegate.createUploadIntent(spec, idempotencyKey) }
+    override suspend fun complete(mediaId: String) = gated { delegate.complete(mediaId) }
+    override suspend fun createUploadIntent(spec: MediaUploadSpec, idempotencyKey: String, expected: SessionSnapshot) =
+        gated { delegate.createUploadIntent(spec, idempotencyKey, expected) }
+    override suspend fun complete(mediaId: String, expected: SessionSnapshot) = gated { delegate.complete(mediaId, expected) }
 }

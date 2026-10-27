@@ -16,6 +16,8 @@ enum AppRuntimeConfig {
         for api in [ApiId.home01, .home02] { backends[api] = .fake }
         // C8: item edit (ITEM-04), delete (ITEM-05), reanalysis (ITEM-06), manual completion (ITEM-07), review (ITEM-08).
         for api in [ApiId.item04, .item05, .item06, .item07, .item08] { backends[api] = .fake }
+        // C8: photo upload intent (MEDIA-01) and completion (MEDIA-02).
+        for api in [ApiId.media01, .media02] { backends[api] = .fake }
         return RepositoryBindings(buildMode: .debug, backends: backends)
         #else
         // C2 release: no auth provider or server connection yet, so all 37 APIs are unavailable.

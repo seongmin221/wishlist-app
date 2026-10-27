@@ -30,6 +30,9 @@ import app.wishlist.shared.repository.LocalStore
 import app.wishlist.shared.repository.SnapshotCreateItemRepository
 import app.wishlist.shared.repository.ItemMutationRepository
 import app.wishlist.shared.repository.SnapshotItemMutationRepository
+import app.wishlist.shared.repository.MediaObjectStore
+import app.wishlist.shared.repository.SnapshotMediaRepository
+import app.wishlist.shared.domain.PhotoUploader
 import app.wishlist.shared.submission.SubmissionCoordinator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -196,6 +199,17 @@ class SharedRuntime internal constructor(
     /** The same facade with the Kotlin-internal snapshot-bound commands (C8 presenters). */
     internal fun gatedItemMutations(): SnapshotItemMutationRepository =
         GatedItemMutationRepository(ready, resolveOr<SnapshotItemMutationRepository>(UnavailableItemMutationRepository) { get() })
+
+    /** MEDIA-01/02 for one snapshot, each call on its bound backend, behind the ready gate (C8 presenters). */
+    internal fun gatedMedia(): SnapshotMediaRepository =
+        GatedMediaRepository(ready, resolveOr<SnapshotMediaRepository>(UnavailableMediaRepository) { get(MEDIA_DELEGATE) })
+
+    /**
+     * A photo uploader (B6 retry rules) over [gatedMedia] and the signed-PUT store that matches the
+     * MEDIA-01 binding. Backoffs use [delay] (the coroutine delay by default).
+     */
+    internal fun photoUploader(delay: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) }): PhotoUploader =
+        PhotoUploader(gatedMedia(), resolveOr<MediaObjectStore>(UnavailableMediaObjectStore) { get() }, env.ids, delay)
 
     /** This runtime's item change bus (one per graph; an inert one after close). */
     internal fun itemChanges(): ItemChanges = guard.use { koin.get<ItemChanges>() } ?: ItemChanges()
@@ -418,6 +432,10 @@ class SharedRuntime internal constructor(
                 ApiId.ITEM_07 -> routed.complete
                 else -> routed.review
             })
+        }
+        ApiId.MEDIA_01, ApiId.MEDIA_02 -> {
+            val routed = koin.get<SnapshotMediaRepository>(MEDIA_DELEGATE) as RoutedMediaRepository
+            backendOf(if (apiId == ApiId.MEDIA_01) routed.intent else routed.completion)
         }
         ApiId.HOME_01, ApiId.HOME_02 -> {
             val routed = koin.get<app.wishlist.shared.repository.HomeRepository>(HOME_DELEGATE) as RoutedHomeRepository

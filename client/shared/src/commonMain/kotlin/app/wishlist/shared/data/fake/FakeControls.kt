@@ -14,6 +14,7 @@ internal data class AnalysisOutcome(
 /**
  * Explicit development controls. The item commands are thin wrappers over the store's B7 wire rules
  * (the same ones FakeItemMutationRepository serves), kept for state-transition tests and debug hooks.
+ * They run as controls: a pending failNext/delayNext of the API stays for the next wire call.
  */
 internal class FakeControls(private val store: FakeStore) {
     suspend fun completeAnalysis(id: String, analysisGeneration: Int, result: AnalysisOutcome) =
@@ -52,13 +53,13 @@ internal class FakeControls(private val store: FakeStore) {
         return ClientResult.Success(count)
     }
     fun delayNext(apiId: ApiId, millis: Long) = store.delayNext(apiId, millis)
-    suspend fun edit(id: String, expectedVersion: Int, edit: ItemEdit) = store.editItem(id, expectedVersion, edit)
+    suspend fun edit(id: String, expectedVersion: Int, edit: ItemEdit) = store.editItem(id, expectedVersion, edit, control = true)
     suspend fun manualComplete(id: String, expectedVersion: Int, name: String, categoryId: String) =
-        store.completeManually(id, expectedVersion, ManualCompletion(name, categoryId))
+        store.completeManually(id, expectedVersion, ManualCompletion(name, categoryId), control = true)
     suspend fun review(
         id: String, expectedVersion: Int, decision: ReviewDecision,
         categoryId: Change<String> = Change.Keep, purposeId: Change<String> = Change.Keep,
-    ) = store.decideReview(id, expectedVersion, ReviewCommand(decision, categoryId, purposeId))
-    suspend fun delete(id: String) = store.delete(id)
-    suspend fun reanalyze(id: String, idempotencyKey: String) = store.reanalyze(id, idempotencyKey)
+    ) = store.decideReview(id, expectedVersion, ReviewCommand(decision, categoryId, purposeId), control = true)
+    suspend fun delete(id: String) = store.delete(id, control = true)
+    suspend fun reanalyze(id: String, idempotencyKey: String) = store.reanalyze(id, idempotencyKey, control = true)
 }

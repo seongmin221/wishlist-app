@@ -6,6 +6,8 @@ import app.wishlist.shared.data.fake.FakeItemMutationRepository
 import app.wishlist.shared.data.fake.FakeStore
 import app.wishlist.shared.data.fake.error
 import app.wishlist.shared.data.fake.fakeTime
+import app.wishlist.shared.data.fake.pendingMedia
+import app.wishlist.shared.data.fake.readyMedia
 import app.wishlist.shared.data.fake.successValue
 import app.wishlist.shared.data.remote.AuthTokenProvider
 import app.wishlist.shared.data.remote.RemoteItemMutationRepository
@@ -55,6 +57,10 @@ interface ItemMutationContractFixture {
     /** The backend's current item (ITEM-03 truth), or null when it is gone. */
     suspend fun stored(ownerId: String, id: String): WishlistItem?
     suspend fun createPurpose(ownerId: String, name: String): String
+    /** A READY photo of [ownerId] (MEDIA-01, PUT, MEDIA-02 on the backend's store). */
+    suspend fun readyMedia(ownerId: String): String
+    /** A PENDING photo of [ownerId] (MEDIA-01 only). */
+    suspend fun pendingMedia(ownerId: String): String
     fun advanceSeconds(seconds: Long)
     /** Runs [call] while the client session switches to [to] before the answer is published. */
     suspend fun <T> switchingDuring(to: String, call: suspend () -> ClientResult<T>): ClientResult<T>
@@ -224,6 +230,65 @@ abstract class ItemMutationContractTest {
             repo.edit(item.id, 1, ItemEdit(brand = Change.Clear)).error().assert(ErrorKind.NOT_FOUND, notFound)
             repo.decideReview(item.id, 1, ReviewCommand(ReviewDecision.DEFER)).error().assert(ErrorKind.NOT_FOUND, notFound)
             assertEquals(1, f.stored(ownerB, others.id)?.version)
+        }
+    }
+
+    @Test fun linkingAReadyPhotoShowsItsDisplayUrlAndClearingRestoresTheAnalysisImage() = runTest {
+        scenario { f ->
+            val repo = f.repositoryFor(ownerA)
+            val analyzed = mutationItem(++seq).let { it.copy(product = it.product.copy(imageUrl = "https://img.example/a.jpg", imageSource = ValueSource.AI)) }
+            val item = f.placeA(analyzed)
+            val media = f.readyMedia(ownerA)
+            val linked = repo.edit(item.id, 1, ItemEdit(mediaId = Change.Set(media))).successValue()
+            assertEquals(2, linked.version)
+            assertEquals(Triple("https://media.wishlist.invalid/display/$media", media, ValueSource.USER),
+                Triple(linked.product.imageUrl, linked.product.imageMediaId, linked.product.imageSource))
+            assertEquals("media:$media", linked.product.imageKey)
+            assertEquals(linked, f.stored(ownerA, item.id))
+            // The same photo again changes nothing.
+            assertEquals(2, repo.edit(item.id, 2, ItemEdit(mediaId = Change.Set(media.uppercase()))).successValue().version)
+            val cleared = repo.edit(item.id, 2, ItemEdit(mediaId = Change.Clear)).successValue()
+            assertEquals(3, cleared.version)
+            assertEquals(Triple("https://img.example/a.jpg", null, ValueSource.AI),
+                Triple(cleared.product.imageUrl, cleared.product.imageMediaId, cleared.product.imageSource))
+            // Without an analysis image, clearing leaves no image at all.
+            val bare = f.placeA()
+            val other = f.readyMedia(ownerA)
+            repo.edit(bare.id, 1, ItemEdit(mediaId = Change.Set(other))).successValue()
+            val none = repo.edit(bare.id, 2, ItemEdit(mediaId = Change.Clear)).successValue()
+            assertEquals(Triple(null, null, null), Triple(none.product.imageUrl, none.product.imageMediaId, none.product.imageSource))
+        }
+    }
+
+    @Test fun onlyTheOwnersReadyPhotoThatNoOtherItemUsesCanBeLinked() = runTest {
+        scenario { f ->
+            val repo = f.repositoryFor(ownerA)
+            val first = f.placeA()
+            val second = f.placeA()
+            val notAvailable = "MEDIA_NOT_AVAILABLE"
+            repo.edit(first.id, 1, ItemEdit(mediaId = Change.Set(f.pendingMedia(ownerA)))).error().assert(ErrorKind.CONFLICT, notAvailable)
+            repo.edit(first.id, 1, ItemEdit(mediaId = Change.Set(f.readyMedia(ownerB)))).error().assert(ErrorKind.CONFLICT, notAvailable)
+            val media = f.readyMedia(ownerA)
+            repo.edit(first.id, 1, ItemEdit(mediaId = Change.Set(media))).successValue()
+            repo.edit(second.id, 1, ItemEdit(mediaId = Change.Set(media))).error().assert(ErrorKind.CONFLICT, notAvailable)
+            // Replacing the first item's photo frees it for another item.
+            repo.edit(first.id, 2, ItemEdit(mediaId = Change.Set(f.readyMedia(ownerA)))).successValue()
+            assertEquals(media, repo.edit(second.id, 1, ItemEdit(mediaId = Change.Set(media))).successValue().product.imageMediaId)
+            // Deleting an item frees its photo too.
+            repo.delete(second.id).successValue()
+            val third = f.placeA()
+            assertEquals(media, repo.edit(third.id, 1, ItemEdit(mediaId = Change.Set(media))).successValue().product.imageMediaId)
+        }
+    }
+
+    @Test fun manualCompletionLinksAPhoto() = runTest {
+        scenario { f ->
+            val repo = f.repositoryFor(ownerA)
+            val item = f.placeA(mutationItem(++seq, status = AnalysisStatus.FAILED_RETRYABLE, review = ReviewStatus.NOT_REQUIRED, name = null))
+            val media = f.readyMedia(ownerA)
+            val done = repo.completeManually(item.id, 1, ManualCompletion("헤드폰", "C026", mediaId = Change.Set(media))).successValue()
+            assertEquals(media to ValueSource.USER, done.product.imageMediaId to done.product.imageSource)
+            assertEquals("https://media.wishlist.invalid/display/$media", done.product.imageUrl)
         }
     }
 
@@ -410,6 +475,8 @@ private class FakeMutationFixture : ItemMutationContractFixture {
     override suspend fun createPurpose(ownerId: String, name: String) = asOwner(ownerId) {
         store.createPurpose(PurposeCommand(name, null, "coral", "heart"), Uuid.random().toString()).successValue().purpose.id
     }
+    override suspend fun readyMedia(ownerId: String) = asOwner(ownerId) { store.readyMedia() }
+    override suspend fun pendingMedia(ownerId: String) = asOwner(ownerId) { store.pendingMedia() }
     override fun advanceSeconds(seconds: Long) { now += seconds.seconds }
 
     // The store waits before its session gate; the switch lands during that wait.
@@ -446,6 +513,8 @@ private class RemoteMutationFixture : ItemMutationContractFixture {
     override suspend fun createPurpose(ownerId: String, name: String) = server.asOwner(ownerId) {
         server.store.createPurpose(PurposeCommand(name, null, "coral", "heart"), Uuid.random().toString()).successValue().purpose.id
     }
+    override suspend fun readyMedia(ownerId: String) = server.asOwner(ownerId) { server.store.readyMedia() }
+    override suspend fun pendingMedia(ownerId: String) = server.asOwner(ownerId) { server.store.pendingMedia() }
     override fun advanceSeconds(seconds: Long) { now += seconds.seconds }
 
     override suspend fun <T> switchingDuring(to: String, call: suspend () -> ClientResult<T>): ClientResult<T> {

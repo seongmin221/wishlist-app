@@ -137,4 +137,34 @@ class RuntimeDebugControlsTest {
         runtime.itemMutationRepository().delete(seeded.id).successValue()
         runtime.close()
     }
+
+    @Test fun editElsewhereLeavesAPendingFailureForTheAppsNextSave() = runTest {
+        val apis = listOf(ApiId.ITEM_04, ApiId.ITEM_05, ApiId.ITEM_06, ApiId.ITEM_07, ApiId.ITEM_08)
+        val runtime = createRuntime(debugBindings(*apis.map { it to Backend.FAKE }.toTypedArray()), dispatcher = StandardTestDispatcher(testScheduler))
+        runtime.startDebugSession(); advanceUntilIdle()
+        runtime.auth().signIn(AuthProvider.GOOGLE).successValue(); advanceUntilIdle()
+        val controls = assertNotNull(runtime.debugControls())
+        val seeded = runtime.catalogRepository().items(null, null).successValue().first()
+        controls.failNextItemMutation(ApiId.ITEM_04, ErrorKind.NETWORK)
+        controls.editItemElsewhere(seeded.id, "다른 기기에서 바꾼 이름").successValue()
+        val edit = ItemEdit(brand = Change.Clear)
+        assertEquals(ErrorKind.NETWORK, runtime.itemMutationRepository().edit(seeded.id, seeded.version + 1, edit).error().kind)
+        assertEquals(seeded.version + 2, runtime.itemMutationRepository().edit(seeded.id, seeded.version + 1, edit).successValue().version)
+        runtime.close()
+    }
+
+    @Test fun fakeMediaBytesAnswersTheDisplayUrlOfAnUploadedPhoto() = runTest {
+        val runtime = createRuntime(debugBindings(ApiId.MEDIA_01 to Backend.FAKE, ApiId.MEDIA_02 to Backend.FAKE),
+            dispatcher = StandardTestDispatcher(testScheduler))
+        runtime.startDebugSession(); advanceUntilIdle()
+        runtime.auth().signIn(AuthProvider.GOOGLE).successValue(); advanceUntilIdle()
+        val controls = assertNotNull(runtime.debugControls())
+        val photo = app.wishlist.shared.domain.JpegPhoto.prepare(app.wishlist.shared.domain.JpegFixtures.jpeg(width = 8, height = 6)).successValue()
+        val asset = runtime.photoUploader().upload(photo, runtime.session.state.value).successValue()
+        val url = assertNotNull(asset.displayUrl)
+        kotlin.test.assertContentEquals(photo.bytes, controls.fakeMediaBytes(url))
+        assertNull(controls.fakeMediaBytes("https://media.wishlist.invalid/display/${Uuid.random()}"))
+        assertNull(controls.fakeMediaBytes("https://seed.wishlist.invalid/a.jpg"))
+        runtime.close()
+    }
 }

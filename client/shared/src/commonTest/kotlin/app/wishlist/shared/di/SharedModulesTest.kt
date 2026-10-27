@@ -86,8 +86,6 @@ class SharedModulesTest {
     @Test fun itemMutationApisHaveExplicitImplementedBackendsRoutedOneByOne() {
         assertTrue(FAKE_IMPLEMENTED_APIS.containsAll(mutationApis))
         assertTrue(REMOTE_IMPLEMENTED_APIS.containsAll(mutationApis))
-        // MEDIA-01/02 have no implementation yet (C8 Task 2).
-        assertFalse(ApiId.MEDIA_01 in FAKE_IMPLEMENTED_APIS || ApiId.MEDIA_02 in REMOTE_IMPLEMENTED_APIS)
         mutationApis.forEach { api ->
             assertFailsWith<IllegalArgumentException> { createRuntime(RepositoryBindings(RELEASE, allBackends(Backend.UNAVAILABLE) + (api to Backend.FAKE))) }
         }
@@ -101,6 +99,35 @@ class SharedModulesTest {
         assertEquals(listOf(Backend.REMOTE, Backend.UNAVAILABLE, Backend.FAKE, Backend.UNAVAILABLE, Backend.UNAVAILABLE),
             mutationApis.map { mixed.resolvedBackend(it) })
         mixed.close()
+    }
+
+    private val mediaApis = listOf(ApiId.MEDIA_01, ApiId.MEDIA_02)
+
+    @Test fun mediaApisAreRoutedOneByOneAndTheUploaderFollowsTheBindings() = runTest {
+        assertTrue(FAKE_IMPLEMENTED_APIS.containsAll(mediaApis))
+        assertTrue(REMOTE_IMPLEMENTED_APIS.containsAll(mediaApis))
+        mediaApis.forEach { api ->
+            assertFailsWith<IllegalArgumentException> { createRuntime(RepositoryBindings(RELEASE, allBackends(Backend.UNAVAILABLE) + (api to Backend.FAKE))) }
+        }
+        val debug = createRuntime(debugBindings(*mediaApis.map { it to Backend.FAKE }.toTypedArray()), dispatcher = StandardTestDispatcher(testScheduler))
+        assertEquals(listOf(Backend.FAKE, Backend.FAKE), mediaApis.map { debug.resolvedBackend(it) })
+        assertIs<GatedMediaRepository>(debug.gatedMedia())
+        val photo = app.wishlist.shared.domain.JpegPhoto.prepare(app.wishlist.shared.domain.JpegFixtures.jpeg()).successValue()
+        // Gated before ready.
+        assertEquals(RUNTIME_NOT_READY, debug.photoUploader().upload(photo, debug.session.state.value).error().code)
+        debug.startDebugSession(); advanceUntilIdle()
+        debug.auth().signIn(AuthProvider.GOOGLE).successValue(); advanceUntilIdle()
+        assertEquals(app.wishlist.shared.model.MediaStatus.READY,
+            debug.photoUploader().upload(photo, debug.session.state.value).successValue().status)
+        debug.close()
+        assertEquals(RUNTIME_NOT_READY, debug.photoUploader().upload(photo, debug.session.state.value).error().code)
+
+        val mixed = createRuntime(debugBindings(ApiId.MEDIA_01 to Backend.REMOTE), RemoteConfig(TEST_BASE_URL, FakeTokenSource()))
+        assertEquals(listOf(Backend.REMOTE, Backend.UNAVAILABLE), mediaApis.map { mixed.resolvedBackend(it) })
+        mixed.close()
+        val release = createRuntime(releaseBindings())
+        assertEquals(API_UNAVAILABLE, release.photoUploader().upload(photo, release.session.state.value).error().code)
+        release.close()
     }
 
     @Test fun runtime_item_mutations_update_cache_publish_changes_and_gate() = runTest {

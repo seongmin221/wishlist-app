@@ -88,10 +88,10 @@ class DebugControls internal constructor(
      * sheet's save meets CATEGORY_VERSION_CONFLICT.
      */
     suspend fun editCategoryElsewhere(customId: String, name: String): ClientResult<Unit> = withContext(io) {
-        when (val current = fake.customCategory(customId)) {
+        when (val current = fake.customCategory(customId, control = true)) {
             is ClientResult.Failure -> current
             is ClientResult.Success -> when (val updated = fake.updateCategory(customId, current.value.version,
-                app.wishlist.shared.model.CategoryPatch(name = name))) {
+                app.wishlist.shared.model.CategoryPatch(name = name), control = true)) {
                 is ClientResult.Failure -> updated
                 is ClientResult.Success -> ClientResult.Success(Unit)
             }
@@ -100,13 +100,14 @@ class DebugControls internal constructor(
 
     /**
      * C8: changes an item's name as another device would (version + 1, Fake ITEM-04 rules), so the
-     * open edit's save meets WISHLIST_ITEM_VERSION_CONFLICT.
+     * open edit's save meets WISHLIST_ITEM_VERSION_CONFLICT. A pending [failNextItemMutation] stays
+     * for the app's own next call.
      */
     suspend fun editItemElsewhere(itemId: String, name: String): ClientResult<Unit> = withContext(io) {
-        when (val current = fake.get(itemId)) {
+        when (val current = fake.get(itemId, control = true)) {
             is ClientResult.Failure -> current
             is ClientResult.Success -> when (val updated = fake.editItem(itemId, current.value.version,
-                app.wishlist.shared.model.ItemEdit(name = app.wishlist.shared.model.Change.Set(name)))) {
+                app.wishlist.shared.model.ItemEdit(name = app.wishlist.shared.model.Change.Set(name)), control = true)) {
                 is ClientResult.Failure -> updated
                 is ClientResult.Success -> ClientResult.Success(Unit)
             }
@@ -118,6 +119,12 @@ class DebugControls internal constructor(
         require(api in ITEM_MUTATIONS) { "Only ITEM-04~08 can be failed here" }
         fake.failNext(api, ClientError(kind, code))
     }
+
+    /**
+     * C8: the stored bytes of a Fake photo's display URL (`https://media.wishlist.invalid/display/{id}`),
+     * for the platform DEBUG image hosts; null for any other URL or a photo that is not READY.
+     */
+    fun fakeMediaBytes(url: String): ByteArray? = fake.mediaBytes(url)
 
     private companion object {
         val READY_WAIT = 30.seconds
