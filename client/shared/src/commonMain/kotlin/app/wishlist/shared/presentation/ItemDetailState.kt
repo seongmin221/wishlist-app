@@ -35,7 +35,8 @@ data class DeleteConfirmState(val phase: DeletePhase, val impact: DeletionImpact
  * stay; C8 adds the edit draft and the command states.
  *
  * - [draft]: non-null while editing (FProductEdit / FProductFillEdit); [fieldErrors]: fields to mark.
- * - [discardPrompt]: `취소` found changes; show "변경 사항을 버릴까요?" while [draft] is non-null.
+ * - [discardPrompt]: `취소` found changes; show "변경 사항을 버릴까요?" while [draft] is non-null. Once the draft
+ *   has no changes left (undone, or a refresh brought the same values) the cancel completes: [draft] becomes null.
  * - [saving]: the save runs (it may first wait for the picked photo's upload); the draft is locked.
  * - [notice] / [noticeError]: see [DetailNoticeKind].
  * - [delete]: the delete confirmation; [deleted]: the item is gone (ITEM-05 204, or it was already

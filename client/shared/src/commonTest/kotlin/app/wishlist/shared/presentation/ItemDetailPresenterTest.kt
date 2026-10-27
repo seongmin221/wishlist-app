@@ -1152,4 +1152,39 @@ class ItemDetailEditingTest {
         assertTrue(h.state.deleted)
         assertEquals(before + 1, h.loaded)
     }
+
+    /** Task 3 re-review: a refresh that ends editing while the save waits for its upload leaves no spinner behind. */
+    @Test fun aRefreshThatEndsEditingWhileTheSaveWaitsClearsSaving() = scenario { h ->
+        val upload = h.uploads.hold()
+        h.presenter.startEdit(); h.presenter.pickPhoto(photo); h.presenter.save(); advanceUntilIdle()
+        assertTrue(h.state.saving)
+        val locked = item.copy(version = 2, allowedActions = setOf(ItemAction.DELETE))
+        h.get.gets.answer(ClientResult.Success(locked))
+        h.presenter.refresh(); advanceUntilIdle()
+        assertNull(h.state.draft)
+        assertFalse(h.state.saving)
+        assertEquals(1, h.uploadsCancelled)
+        upload.complete(ClientResult.Success(ready("m1"))); advanceUntilIdle()
+        assertTrue(h.mutations.sent.isEmpty())
+        assertFalse(h.state.saving)
+    }
+
+    /** Task 3 re-review: the discard prompt never outlives the changes it asks about. */
+    @Test fun aDiscardPromptWhoseDraftBecomesCleanEndsTheEdit() = scenario { h ->
+        h.presenter.startEdit(); h.presenter.setName("내 이름"); h.presenter.cancelEdit(); advanceUntilIdle()
+        assertTrue(h.state.discardPrompt)
+        // The same name was saved elsewhere: after the refresh nothing is left to discard, so the cancel completes.
+        val latest = item.copy(version = 2, product = item.product.copy(name = "내 이름"))
+        h.get.gets.answer(ClientResult.Success(latest))
+        h.presenter.refresh(); advanceUntilIdle()
+        assertEquals(latest, h.state.item)
+        assertNull(h.state.draft)
+        assertFalse(h.state.discardPrompt)
+
+        h.presenter.startEdit(); h.presenter.setName("또 다른 이름"); h.presenter.cancelEdit(); advanceUntilIdle()
+        assertTrue(h.state.discardPrompt)
+        h.presenter.setName("내 이름"); advanceUntilIdle()
+        assertNull(h.state.draft)
+        assertFalse(h.state.discardPrompt)
+    }
 }

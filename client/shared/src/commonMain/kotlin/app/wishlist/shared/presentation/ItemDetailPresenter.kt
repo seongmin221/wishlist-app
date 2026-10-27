@@ -224,6 +224,7 @@ class ItemDetailPresenter internal constructor(
             dropPhoto()
             setDraft(draft.copy(photo = beforePick))
             beforePick = PhotoDraft.Keep
+            closeCleanPrompt()
         }
     }
 
@@ -238,6 +239,7 @@ class ItemDetailPresenter internal constructor(
             dropPhoto()
             beforePick = PhotoDraft.Keep
             setDraft(draft.copy(photo = if (ItemDraftRules.hasUserPhoto(item)) PhotoDraft.Removed else PhotoDraft.Keep))
+            closeCleanPrompt()
         }
     }
 
@@ -479,7 +481,10 @@ class ItemDetailPresenter internal constructor(
                     inFlight = null
                     val now = mutableState.value
                     when (result) {
-                        is ClientResult.Success -> mutableState.value = followed(now, result.value).copy(loading = false, error = null)
+                        is ClientResult.Success -> {
+                            mutableState.value = followed(now, result.value).copy(loading = false, error = null)
+                            closeCleanPrompt()
+                        }
                         is ClientResult.Failure ->
                             if (result.error.kind == ErrorKind.NOT_FOUND) showGone(result.error)
                             else mutableState.value = now.copy(loading = false, error = result.error)
@@ -696,7 +701,19 @@ class ItemDetailPresenter internal constructor(
             val s = mutableState.value
             val draft = editableDraft() ?: return@intent
             mutableState.value = s.copy(draft = change(draft), fieldErrors = s.fieldErrors - field)
+            closeCleanPrompt()
         }
+    }
+
+    /**
+     * The discard prompt asks about changes: once the draft has none left (the user undid them, or a
+     * refresh brought the same values), the `취소` it answers completes as for a clean draft.
+     */
+    private fun closeCleanPrompt() {
+        val s = mutableState.value
+        val draft = s.draft ?: return
+        val item = s.item ?: return
+        if (s.discardPrompt && !s.saving && ItemDraftRules.changedFields(item, draft).isEmpty()) exitEdit()
     }
 
     private fun setDraft(draft: ItemDraft) {
