@@ -37,6 +37,10 @@ class ItemDraftRulesTest {
         assertTrue(ItemDraftRules.changedFields(item, draft.copy(photo = PhotoDraft.Removed)).isEmpty())
         val userPhoto = item.copy(product = item.product.copy(imageMediaId = "m1", imageSource = ValueSource.USER))
         assertEquals(setOf(DraftField.PHOTO), ItemDraftRules.changedFields(userPhoto, ItemDraftRules.from(userPhoto).copy(photo = PhotoDraft.Removed)))
+        // Spec answer 4: only an image source USER is a user photo (a media id alone is not).
+        val mediaOnly = item.copy(product = item.product.copy(imageMediaId = "m1"))
+        assertFalse(ItemDraftRules.hasUserPhoto(mediaOnly))
+        assertTrue(ItemDraftRules.changedFields(mediaOnly, ItemDraftRules.from(mediaOnly).copy(photo = PhotoDraft.Removed)).isEmpty())
     }
 
     @Test fun whitespaceOnlyIsEmpty() {

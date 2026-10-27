@@ -70,9 +70,11 @@ class PurposeDetailPresenter internal constructor(
     }
 
     fun load(id: String) { intent {
-        if (this.id == id) return@intent
+        // Canonical like the server's ids, so change hints (and membership) compare by value.
+        val target = canonicalUuidOrNull(id) ?: id
+        if (this.id == target) return@intent
         cancelAll()
-        this.id = id
+        this.id = target
         mutable.value = PurposeDetailState()
         fetchHeader(); fetchPage(anchorItemId = null, restore = false)
     } }

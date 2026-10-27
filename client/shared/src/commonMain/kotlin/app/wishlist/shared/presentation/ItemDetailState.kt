@@ -10,8 +10,9 @@ import app.wishlist.shared.model.WishlistItem
  * A one-time message of the detail screen; the platform owns the text and calls
  * [ItemDetailPresenter.consumeNotice] once shown.
  *
- * - [SAVE_FAILED]: the save did not go through (network, server, a state the item can no longer be
- *   edited in, ...); the draft is kept unless the item can no longer be edited.
+ * - [SAVE_FAILED]: the save did not go through (network, server, ...) and the draft is kept; or the item
+ *   can no longer be edited (a 409 STATE re-read, or a refresh while editing, showed no EDIT): the draft is
+ *   dropped and [ItemDetailState.noticeError] is `WISHLIST_ITEM_STATE_CONFLICT` ("지금은 편집할 수 없어요").
  * - [CHANGED_ELSEWHERE]: a 409 brought in the latest item; the user's changed fields stay on top of it
  *   ("다른 곳에서 바뀐 내용을 불러왔어요. 확인한 뒤 다시 저장해 주세요"). Saving again sends the new version.
  * - [PHOTO_FAILED]: save was pressed while the picked photo had failed to upload ("사진을 올리지 못했어요").
@@ -34,6 +35,7 @@ data class DeleteConfirmState(val phase: DeletePhase, val impact: DeletionImpact
  * stay; C8 adds the edit draft and the command states.
  *
  * - [draft]: non-null while editing (FProductEdit / FProductFillEdit); [fieldErrors]: fields to mark.
+ * - [discardPrompt]: `취소` found changes; show "변경 사항을 버릴까요?" while [draft] is non-null.
  * - [saving]: the save runs (it may first wait for the picked photo's upload); the draft is locked.
  * - [notice] / [noticeError]: see [DetailNoticeKind].
  * - [delete]: the delete confirmation; [deleted]: the item is gone (ITEM-05 204, or it was already
@@ -46,6 +48,7 @@ data class ItemDetailState(
     val error: ClientError?,
     val draft: ItemDraft? = null,
     val fieldErrors: Set<DraftField> = emptySet(),
+    val discardPrompt: Boolean = false,
     val saving: Boolean = false,
     val notice: DetailNoticeKind? = null,
     val noticeError: ClientError? = null,

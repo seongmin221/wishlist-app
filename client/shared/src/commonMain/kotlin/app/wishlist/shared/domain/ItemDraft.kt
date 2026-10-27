@@ -104,9 +104,8 @@ object ItemDraftRules {
         )
     }
 
-    /** True when the item shows the user's own photo (B6), which `고른 사진 빼기` can release. */
-    fun hasUserPhoto(item: WishlistItem): Boolean =
-        item.product.imageMediaId != null || item.product.imageSource == ValueSource.USER
+    /** True when the item shows the user's own photo (image source USER, spec answer 4), which `고른 사진 빼기` can release. */
+    fun hasUserPhoto(item: WishlistItem): Boolean = item.product.imageSource == ValueSource.USER
 
     /** The B7 item text rule for a value that is checked: not empty, at most [TEXT_LIMIT] code points, one line. */
     fun isValidText(text: String): Boolean = !CategoryInputRules.isBlank(text) &&

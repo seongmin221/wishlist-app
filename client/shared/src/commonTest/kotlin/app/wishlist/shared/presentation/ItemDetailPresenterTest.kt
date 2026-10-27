@@ -741,20 +741,32 @@ class ItemDetailEditingTest {
     @Test fun startEditMakesTheDraftAndACleanCancelExitsAtOnce() = scenario { h ->
         h.presenter.startEdit(); advanceUntilIdle()
         assertEquals(ItemDraftRules.from(item), h.state.draft)
-        assertTrue(h.presenter.cancelEdit())
-        advanceUntilIdle()
+        h.presenter.cancelEdit(); advanceUntilIdle()
         assertNull(h.state.draft)
+        assertFalse(h.state.discardPrompt)
         assertTrue(h.mutations.sent.isEmpty())
     }
 
     @Test fun aDirtyCancelAsksFirstAndDiscardDropsTheDraft() = scenario { h ->
         h.presenter.startEdit(); h.presenter.setName("새 이름"); advanceUntilIdle()
-        assertFalse(h.presenter.cancelEdit())
-        advanceUntilIdle()
+        h.presenter.cancelEdit(); advanceUntilIdle()
+        assertTrue(h.state.discardPrompt)
         assertEquals("새 이름", h.draft.name)
-        h.presenter.discardEdit(); advanceUntilIdle()
+        h.presenter.keepEditing(); advanceUntilIdle()
+        assertFalse(h.state.discardPrompt)
+        assertEquals("새 이름", h.draft.name)
+        h.presenter.cancelEdit(); h.presenter.discardEdit(); advanceUntilIdle()
         assertNull(h.state.draft)
+        assertFalse(h.state.discardPrompt)
         assertTrue(h.mutations.sent.isEmpty())
+    }
+
+    /** m3: the decision is made on the lane, after a change queued before the cancel. */
+    @Test fun cancelDecidesAfterTheChangesQueuedBeforeIt() = scenario { h ->
+        h.presenter.startEdit(); advanceUntilIdle()
+        h.presenter.setName("방금 입력"); h.presenter.cancelEdit(); advanceUntilIdle()
+        assertTrue(h.state.discardPrompt)
+        assertEquals("방금 입력", h.draft.name)
     }
 
     @Test fun editIsNotOfferedWhenTheServerDoesNotAllowIt() = scenario(start = item.copy(allowedActions = setOf(ItemAction.DELETE))) { h ->
@@ -1035,5 +1047,109 @@ class ItemDetailEditingTest {
         h.presenter.reanalyze(); advanceUntilIdle()
         assertTrue(h.mutations.sent.isEmpty())
         assertFalse(h.state.reanalyzing)
+    }
+
+    // --- review follow-ups (m2, m4, m5, m8) --------------------------------------------------------
+
+    /** m8: the first pick's late answer is dropped; revert goes back to the photo before the first pick. */
+    @Test fun aSecondPickReplacesTheFirstUploadAndRevertGoesBackBeforeBoth() = scenario { h ->
+        val first = h.uploads.hold()
+        val second = h.uploads.hold()
+        h.presenter.startEdit(); h.presenter.pickPhoto(photo); advanceUntilIdle()
+        h.presenter.pickPhoto(photo); advanceUntilIdle()
+        assertEquals(1, h.uploadsCancelled)
+        second.complete(ClientResult.Success(ready("m2"))); advanceUntilIdle()
+        first.complete(ClientResult.Success(ready("m1"))); advanceUntilIdle()
+        val shown = assertIs<PhotoDraft.Picked>(h.draft.photo)
+        assertEquals(PhotoUploadStatus.READY to "m2", shown.status to shown.mediaId)
+        h.presenter.revertPhoto(); advanceUntilIdle()
+        assertEquals(PhotoDraft.Keep, h.draft.photo)
+    }
+
+    /** m8: a save still waiting for its upload stops on discard; nothing is sent and the upload is dropped. */
+    @Test fun discardWhileTheSaveWaitsForTheUpload() = scenario { h ->
+        val upload = h.uploads.hold()
+        h.presenter.startEdit(); h.presenter.pickPhoto(photo); h.presenter.save(); advanceUntilIdle()
+        assertTrue(h.state.saving)
+        h.presenter.cancelEdit(); advanceUntilIdle()
+        assertTrue(h.state.discardPrompt)
+        h.presenter.discardEdit(); advanceUntilIdle()
+        assertNull(h.state.draft)
+        assertFalse(h.state.saving)
+        assertEquals(1, h.uploadsCancelled)
+        upload.complete(ClientResult.Success(ready("m1"))); advanceUntilIdle()
+        assertTrue(h.mutations.sent.isEmpty())
+        h.presenter.startEdit(); advanceUntilIdle()
+        assertEquals(ItemDraftRules.from(item), h.state.draft) // a new edit can start
+    }
+
+    /** m8: a 409 during ITEM-07 rebases the same way, and saving again completes with the new version. */
+    @Test fun aConflictDuringManualCompletionRebasesAndCompletesAgain() = scenario(start = incomplete) { h ->
+        val latest = incomplete.copy(version = 2, product = ProductSnapshot(brand = "다른 곳 브랜드"))
+        h.mutations.completions.answer(conflict("WISHLIST_ITEM_VERSION_CONFLICT", 2))
+        h.get.gets.answer(ClientResult.Success(latest))
+        h.presenter.startEdit(); h.presenter.setName("이어폰"); h.presenter.setCategory("C026", "헤드폰"); h.presenter.save(); advanceUntilIdle()
+        assertEquals(DetailNoticeKind.CHANGED_ELSEWHERE, h.state.notice)
+        assertEquals(ItemDraftRules.from(latest).copy(name = "이어폰", category = CategoryRef("C026", "헤드폰")), h.state.draft)
+
+        h.mutations.completions.answer(ClientResult.Success(latest.copy(version = 3)))
+        h.presenter.save(); advanceUntilIdle()
+        assertEquals(Sent("ITEM-07", itemId, 2, ManualCompletion("이어폰", "C026"), h.session.state.value), h.mutations.sent.last())
+        assertEquals(listOf("ITEM-07", "ITEM-07"), h.mutations.sent.map { it.api })
+    }
+
+    /** m4: the delete dialog is modal: save does nothing while it is open. */
+    @Test fun saveIsRefusedWhileTheDeleteDialogIsOpen() = scenario(start = item.copy(deletionImpact = DeletionImpact(null))) { h ->
+        h.presenter.startEdit(); h.presenter.setName("새 이름"); h.presenter.requestDelete(); h.presenter.save(); advanceUntilIdle()
+        assertEquals(DeletePhase.CONFIRM, h.state.delete?.phase)
+        assertFalse(h.state.saving)
+        assertTrue(h.mutations.sent.isEmpty())
+        h.presenter.dismissDelete(); h.presenter.save(); advanceUntilIdle()
+        assertEquals(listOf("ITEM-04"), h.mutations.sent.map { it.api })
+    }
+
+    /** m5: 다시 분석 is a view-mode action; a refresh that removes EDIT ends the edit with a notice. */
+    @Test fun reanalyzeWaitsForViewModeAndARefreshThatEndsEditingSaysSo() = scenario(start = incomplete.copy(
+        analysis = app.wishlist.shared.model.ItemAnalysis(AnalysisStatus.FAILED_RETRYABLE),
+        allowedActions = setOf(ItemAction.EDIT, ItemAction.DELETE, ItemAction.MANUAL_COMPLETE, ItemAction.REANALYZE))) { h ->
+        h.presenter.startEdit(); h.presenter.setName("이어폰"); h.presenter.reanalyze(); advanceUntilIdle()
+        assertTrue(h.mutations.sent.isEmpty())
+        assertFalse(h.state.reanalyzing)
+
+        val processing = h.state.item!!.copy(version = 2, analysis = app.wishlist.shared.model.ItemAnalysis(AnalysisStatus.PROCESSING),
+            requiredAction = RequiredAction.ANALYSIS_IN_PROGRESS, allowedActions = setOf(ItemAction.DELETE))
+        h.get.gets.answer(ClientResult.Success(processing))
+        h.presenter.refresh(); advanceUntilIdle()
+        assertEquals(processing, h.state.item)
+        assertNull(h.state.draft)
+        assertEquals(DetailNoticeKind.SAVE_FAILED, h.state.notice)
+        assertEquals("WISHLIST_ITEM_STATE_CONFLICT", h.state.noticeError?.code)
+    }
+
+    /** m2: every NOT_FOUND path republishes the submission view like the C4 load does. */
+    @Test fun everyNotFoundPathRepublishesTheView() = scenario(start = incomplete.copy(
+        analysis = app.wishlist.shared.model.ItemAnalysis(AnalysisStatus.FAILED_RETRYABLE),
+        allowedActions = setOf(ItemAction.EDIT, ItemAction.DELETE, ItemAction.MANUAL_COMPLETE, ItemAction.REANALYZE))) { h ->
+        val shown = h.state.item!!
+        val notFound = ClientResult.Failure(ClientError(ErrorKind.NOT_FOUND, "WISHLIST_ITEM_NOT_FOUND"))
+        fun TestScope.reload() { h.get.gets.answer(ClientResult.Success(shown)); h.presenter.load(itemId); advanceUntilIdle() }
+
+        var before = h.loaded
+        h.mutations.reanalyses.answer(notFound)
+        h.presenter.reanalyze(); advanceUntilIdle()
+        assertNull(h.state.item)
+        assertEquals(before + 1, h.loaded)
+
+        reload(); before = h.loaded
+        h.mutations.completions.answer(notFound)
+        h.presenter.startEdit(); h.presenter.setName("이어폰"); h.presenter.setCategory("C026", "헤드폰"); h.presenter.save(); advanceUntilIdle()
+        assertNull(h.state.item)
+        assertEquals(before + 1, h.loaded)
+
+        reload(); before = h.loaded
+        h.get.gets.answer(notFound)
+        h.presenter.requestDelete(); advanceUntilIdle()
+        assertTrue(h.state.deleted)
+        assertEquals(before + 1, h.loaded)
     }
 }

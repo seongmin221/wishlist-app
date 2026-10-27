@@ -77,7 +77,8 @@ data class CategoryListState(
  *
  * C8 [itemChanges] (saved changes of this session's items): the held cards are patched in memory
  * ([ItemWindow.patch]: replaced, removed when they left this category, inserted only inside the window)
- * and the header is re-read quietly once per burst ([ChangeReread]); the list itself is not re-read.
+ * and, when membership may have changed (a delete, a held card that left, a member card not held), the
+ * header is re-read quietly once per burst ([ChangeReread]); the list itself is not re-read.
  */
 class CategoryListPresenter internal constructor(
     private val categories: CategoryRepository,
@@ -247,14 +248,23 @@ class CategoryListPresenter internal constructor(
         if (change.snapshot != observed) return
         val categoryId = hint?.categoryId ?: return
         if (mutableState.value.gone || window == ItemWindow.Empty) return
-        window = when (change) {
-            is ItemChange.Updated -> window.patch(change.item, member = change.item.let {
-                it.lifecycleStatus == LifecycleStatus.ACTIVE && !it.product.name.isNullOrBlank() && it.category.id == categoryId
-            })
-            is ItemChange.Deleted -> window.remove(change.id)
+        // The header count can only move when membership may have changed: a delete, a held card that
+        // left, or a member card that is not held (it joined, inside or outside the window).
+        val countMayChange = when (change) {
+            is ItemChange.Updated -> {
+                val item = change.item
+                val member = item.lifecycleStatus == LifecycleStatus.ACTIVE && !item.product.name.isNullOrBlank() && item.category.id == categoryId
+                val held = window.items.any { it.id == item.id }
+                window = window.patch(item, member)
+                held != member
+            }
+            is ItemChange.Deleted -> {
+                window = window.remove(change.id)
+                true
+            }
         }
         mutableState.value = withCount(withWindow(mutableState.value))
-        headerReread.request()
+        if (countMayChange) headerReread.request()
     }
 
     private fun cancelAll() {

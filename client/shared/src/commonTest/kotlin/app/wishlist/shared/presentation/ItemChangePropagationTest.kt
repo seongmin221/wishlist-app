@@ -152,4 +152,90 @@ class ItemChangePropagationTest {
             assertEquals(2, summaries.calls.size)
         } finally { presenter.close() }
     }
+
+    // --- review follow-ups (m6, m8, m9) ------------------------------------------------------------
+
+    /** m6: an in-place replace or an unrelated card does not re-read the header; a delete or a departure does. */
+    @Test fun categoryHeaderIsReReadOnlyWhenMembershipMayHaveChanged() = runTest {
+        val session = MutableAuthSession().apply { changeAccount("A") }
+        val bus = Bus(session)
+        val categories = ScriptedCategories()
+        val list = ScriptedItemList()
+        val presenter = CategoryListPresenter(categories, list, session, StandardTestDispatcher(testScheduler), bus.changes.events)
+        try {
+            list.pages.answer(ok(ItemPage(listOf(card(2), card(3)), 2, null)))
+            presenter.load(headphones); advanceUntilIdle()
+            bus.updated(card(2).copy(product = ProductSnapshot(name = "새 이름"))); bus.updated(card(7, categoryId = "C024")); advanceUntilIdle()
+            assertEquals(1, categories.catalog.calls.size)
+            bus.deleted(id(9)); advanceUntilIdle()
+            assertEquals(2, categories.catalog.calls.size)
+            bus.updated(card(3, categoryId = "C024")); advanceUntilIdle()
+            assertEquals(3, categories.catalog.calls.size)
+            bus.updated(card(8)); advanceUntilIdle() // a member not held: it may have joined
+            assertEquals(4, categories.catalog.calls.size)
+        } finally { presenter.close() }
+    }
+
+    /** m8: a loaded but empty window (totalCount 0, no cursors) takes a joining card. */
+    @Test fun aLoadedEmptyListTakesAJoiningCard() = runTest {
+        val session = MutableAuthSession().apply { changeAccount("A") }
+        val bus = Bus(session)
+        val list = ScriptedItemList()
+        val presenter = CategoryListPresenter(ScriptedCategories(), list, session, StandardTestDispatcher(testScheduler), bus.changes.events)
+        try {
+            presenter.load(headphones); advanceUntilIdle()
+            assertTrue(presenter.state.value.items.isEmpty())
+            assertEquals(0, presenter.state.value.totalCount)
+            bus.updated(card(1)); advanceUntilIdle()
+            assertEquals(listOf(id(1)), presenter.state.value.items.map { it.id })
+            assertEquals(1, presenter.state.value.totalCount)
+        } finally { presenter.close() }
+    }
+
+    /** m8: a session change drops a re-read in flight and the one pending behind it. */
+    @Test fun aSessionChangeCancelsTheScheduledReRead() = runTest {
+        val session = MutableAuthSession().apply { changeAccount("A") }
+        val bus = Bus(session)
+        val purposes = ScriptedPurposes()
+        val pages = Script<ItemPage> { ok(ItemPage(emptyList(), 0, null)) }
+        val items = object : ItemListRepository {
+            override suspend fun byCategory(categoryId: String, cursor: String?, limit: Int) = error("wrong scope")
+            override suspend fun byPurpose(purposeId: String, cursor: String?, limit: Int) = pages.next(purposeId to cursor)
+            override suspend fun byPurposeAround(purposeId: String, anchor: String, before: Int, after: Int) = error("not used")
+        }
+        val presenter = PurposeDetailPresenter(purposes, items, session, StandardTestDispatcher(testScheduler), bus.changes.events)
+        try {
+            pages.answer(page(2, total = 1))
+            presenter.load(purposeId); advanceUntilIdle()
+            val held = purposes.details.hold()
+            bus.updated(card(2, purpose = purposeId)); advanceUntilIdle()
+            bus.deleted(id(2)); advanceUntilIdle() // pending behind the held re-read
+            assertEquals(2, purposes.details.calls.size)
+            session.changeAccount("B"); advanceUntilIdle()
+            held.complete(ok(purposeDetail())); advanceUntilIdle()
+            assertEquals(2, purposes.details.calls.size)
+            assertEquals(PurposeDetailState(), presenter.state.value)
+        } finally { presenter.close() }
+    }
+
+    /** m9: an uppercase id is canonicalized, so a held candidate's update replaces it instead of removing it. */
+    @Test fun purposeDetailCanonicalizesItsId() = runTest {
+        val session = MutableAuthSession().apply { changeAccount("A") }
+        val bus = Bus(session)
+        val pages = Script<ItemPage> { ok(ItemPage(emptyList(), 0, null)) }
+        val items = object : ItemListRepository {
+            override suspend fun byCategory(categoryId: String, cursor: String?, limit: Int) = error("wrong scope")
+            override suspend fun byPurpose(purposeId: String, cursor: String?, limit: Int) = pages.next(purposeId to cursor)
+            override suspend fun byPurposeAround(purposeId: String, anchor: String, before: Int, after: Int) = error("not used")
+        }
+        val presenter = PurposeDetailPresenter(ScriptedPurposes(), items, session, StandardTestDispatcher(testScheduler), bus.changes.events)
+        try {
+            val lettered = "abcdef00-1111-4111-8111-11111111111f"
+            pages.answer(ok(ItemPage(listOf(card(2, purpose = lettered)), 1, null)))
+            presenter.load(lettered.uppercase()); advanceUntilIdle()
+            assertEquals(listOf<Any?>(lettered to null), pages.calls)
+            bus.updated(card(2, purpose = lettered).copy(product = ProductSnapshot(name = "새 이름"))); advanceUntilIdle()
+            assertEquals(listOf("새 이름"), presenter.state.value.items.map { it.product.name })
+        } finally { presenter.close() }
+    }
 }

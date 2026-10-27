@@ -73,7 +73,9 @@ internal const val DETAIL_STEP_FAILURE = "DETAIL_STEP_FAILURE"
  *
  * C8 edit rules:
  * - [startEdit] (EDIT or MANUAL_COMPLETE allowed) makes the draft; set* change it (not while saving);
- *   a load while editing moves the draft onto the newer item, keeping only the fields the user changed.
+ *   a load while editing moves the draft onto the newer item, keeping only the fields the user changed,
+ *   or drops it with [DetailNoticeKind.SAVE_FAILED] when the newer item can no longer be edited.
+ *   [cancelEdit] ends a clean edit or raises [ItemDetailState.discardPrompt] ([discardEdit] / [keepEditing]).
  * - [save]: ITEM-07 when [ItemDraftRules.usesManualCompletion], else ITEM-04 with only the changed fields
  *   (nothing changed: editing ends without a request). It waits for a photo still being prepared or
  *   uploaded; a FAILED photo is not saved ([DetailNoticeKind.PHOTO_FAILED]). Invalid changed text is
@@ -86,7 +88,7 @@ internal const val DETAIL_STEP_FAILURE = "DETAIL_STEP_FAILURE"
  *   [removePhoto] releases a user photo (`mediaId: null`). Unsaved uploads are left to the server cleanup.
  * - [requestDelete] reads ITEM-03 first when the item carries no deletionImpact; [confirmDelete] sends
  *   ITEM-05; success or NOT_FOUND sets [ItemDetailState.deleted].
- * - [reanalyze] (REANALYZE allowed) uses one Idempotency-Key per user action: after NETWORK/TIMEOUT/SERVER
+ * - [reanalyze] (REANALYZE allowed, view mode only: refused while a draft is open) uses one Idempotency-Key per user action: after NETWORK/TIMEOUT/SERVER
  *   the next call reuses it; success or any other failure discards it.
  * - One command (save, delete or its impact read, reanalysis) at a time; others are ignored meanwhile.
  *   A command's answer is published only while its job is active and inside the session gate of the
@@ -240,25 +242,28 @@ class ItemDetailPresenter internal constructor(
     }
 
     /**
-     * `취소`: true when the draft has no change and editing ends (or there was no edit); false when it
-     * has changes: the platform asks, then calls [discardEdit]. Also false while a sent save runs.
+     * `취소`, decided on the lane after every change queued before it: a draft without changes ends the
+     * edit ([ItemDetailState.draft] becomes null); a draft with changes sets
+     * [ItemDetailState.discardPrompt] (the platform shows "변경 사항을 버릴까요?" and answers with
+     * [discardEdit] or [keepEditing]). Ignored while a sent save runs. The platform follows the state only.
      */
-    fun cancelEdit(): Boolean {
-        val s = mutableState.value
-        val draft = s.draft ?: return true
-        val item = s.item ?: return true
-        if (s.saving || ItemDraftRules.changedFields(item, draft).isNotEmpty()) return false
-        // Re-checked on the lane: a change still queued there keeps the edit (and the next cancel asks).
+    fun cancelEdit() {
         intent {
-            val now = mutableState.value
-            val d = now.draft ?: return@intent
-            val i = now.item ?: return@intent
-            if (!now.saving && ItemDraftRules.changedFields(i, d).isEmpty()) exitEdit()
+            val s = mutableState.value
+            val draft = s.draft ?: return@intent
+            val item = s.item ?: return@intent
+            if (s.saving && saveSent) return@intent
+            if (!s.saving && ItemDraftRules.changedFields(item, draft).isEmpty()) exitEdit()
+            else mutableState.value = s.copy(discardPrompt = true)
         }
-        return true
     }
 
-    /** Drops the draft (after the platform's discard confirmation). A save still waiting for its photo stops; a sent one does not. */
+    /** The discard confirmation's `계속 편집`: the prompt closes, the draft stays. */
+    fun keepEditing() {
+        intent { mutableState.value = mutableState.value.copy(discardPrompt = false) }
+    }
+
+    /** Drops the draft (the discard confirmation's `버리기`). A save still waiting for its photo stops; a sent one does not. */
     fun discardEdit() {
         intent {
             val s = mutableState.value
@@ -276,7 +281,7 @@ class ItemDetailPresenter internal constructor(
     fun save() {
         intent {
             val s = mutableState.value
-            if (s.draft == null || s.item == null || s.saving || command != null || s.deleted) return@intent
+            if (s.draft == null || s.item == null || s.saving || command != null || s.deleted || s.delete != null) return@intent
             val snapshot = observedSession
             saveSent = false
             mutableState.value = s.copy(saving = true, fieldErrors = emptySet(), notice = null, noticeError = null)
@@ -313,7 +318,10 @@ class ItemDetailPresenter internal constructor(
                                 delete = DeleteConfirmState(DeletePhase.CONFIRM, fresh.deletionImpact),
                             )
                         }
-                        (latest as ClientResult.Failure).error.kind == ErrorKind.NOT_FOUND -> markDeleted()
+                        (latest as ClientResult.Failure).error.kind == ErrorKind.NOT_FOUND -> {
+                            markDeleted()
+                            onLoaded()
+                        }
                         else -> mutableState.value = now.copy(delete = null, notice = DetailNoticeKind.ACTION_FAILED, noticeError = latest.error)
                     }
                 }
@@ -361,7 +369,7 @@ class ItemDetailPresenter internal constructor(
         intent {
             val s = mutableState.value
             val item = s.item ?: return@intent
-            if (s.saving || s.deleted || s.delete != null || command != null || ItemAction.REANALYZE !in item.allowedActions) return@intent
+            if (s.draft != null || s.deleted || s.delete != null || command != null || ItemAction.REANALYZE !in item.allowedActions) return@intent
             val key = reanalyzeKey ?: ids.newId().also { reanalyzeKey = it }
             val snapshot = observedSession
             mutableState.value = s.copy(reanalyzing = true, notice = null, noticeError = null)
@@ -378,7 +386,10 @@ class ItemDetailPresenter internal constructor(
                             val error = result.error
                             if (error.kind !in RETRY_SAME_KEY) reanalyzeKey = null
                             when {
-                                error.kind == ErrorKind.NOT_FOUND -> showGone(error)
+                                error.kind == ErrorKind.NOT_FOUND -> {
+                                    showGone(error)
+                                    onLoaded()
+                                }
                                 error.kind == ErrorKind.RATE_LIMITED ->
                                     mutableState.value = now.copy(reanalyzing = false, notice = DetailNoticeKind.REANALYZE_LIMITED, noticeError = error)
                                 else -> mutableState.value = now.copy(reanalyzing = false, notice = DetailNoticeKind.ACTION_FAILED, noticeError = error)
@@ -482,12 +493,17 @@ class ItemDetailPresenter internal constructor(
         }
     }
 
-    /** [now] with [fresh] shown: an edit moves onto it (only the user's fields stay) or ends when it can no longer be edited. */
+    /**
+     * [now] with [fresh] shown: an edit moves onto it (only the user's fields stay), or ends when it can no
+     * longer be edited, with the same notice as a 409 that ends editing ([DetailNoticeKind.SAVE_FAILED] with
+     * a `WISHLIST_ITEM_STATE_CONFLICT` error), so one platform message ("지금은 편집할 수 없어요") covers both.
+     */
     private fun followed(now: ItemDetailState, fresh: WishlistItem): ItemDetailState {
         val draft = now.draft ?: return now.copy(item = fresh)
         if (!editable(fresh)) {
             dropPhoto()
-            return now.copy(item = fresh, draft = null, fieldErrors = emptySet())
+            return now.copy(item = fresh, draft = null, fieldErrors = emptySet(), discardPrompt = false,
+                notice = DetailNoticeKind.SAVE_FAILED, noticeError = ClientError(ErrorKind.CONFLICT, STATE_CONFLICT, currentVersion = fresh.version))
         }
         return now.copy(item = fresh, draft = ItemDraftRules.rebase(now.item ?: fresh, fresh, draft))
     }
@@ -558,8 +574,10 @@ class ItemDetailPresenter internal constructor(
                             notice = DetailNoticeKind.CHANGED_ELSEWHERE, noticeError = conflict)
                     } else {
                         dropPhoto()
-                        now.copy(item = fresh, loading = false, error = null, saving = false, draft = null, fieldErrors = emptySet(),
-                            notice = DetailNoticeKind.SAVE_FAILED, noticeError = conflict)
+                        // A VERSION 409 whose latest item cannot be edited ends the same way as a STATE 409.
+                        now.copy(item = fresh, loading = false, error = null, saving = false, draft = null, fieldErrors = emptySet(), discardPrompt = false,
+                            notice = DetailNoticeKind.SAVE_FAILED,
+                            noticeError = conflict.copy(code = STATE_CONFLICT, currentVersion = fresh.version))
                     }
                     onLoaded()
                 }
@@ -575,6 +593,7 @@ class ItemDetailPresenter internal constructor(
     private fun saveFailed(now: ItemDetailState, error: ClientError) {
         if (error.kind == ErrorKind.NOT_FOUND) {
             showGone(error)
+            onLoaded()
             return
         }
         val fields = when (error.code) {
@@ -642,7 +661,7 @@ class ItemDetailPresenter internal constructor(
                 }
                 is ClientResult.Success -> prepared.value
             }
-            setPhoto(token, PhotoDraft.Picked(token, PhotoUploadStatus.UPLOADING, null, null))
+            commit(snapshot) { setPhoto(token, PhotoDraft.Picked(token, PhotoUploadStatus.UPLOADING, null, null)) }
             val result = call { uploadPhoto(photo, snapshot) }
             commit(snapshot) {
                 setPhoto(token, when (result) {
@@ -688,7 +707,7 @@ class ItemDetailPresenter internal constructor(
         dropPhoto()
         beforePick = PhotoDraft.Keep
         val s = mutableState.value
-        mutableState.value = s.copy(draft = null, fieldErrors = emptySet(),
+        mutableState.value = s.copy(draft = null, fieldErrors = emptySet(), discardPrompt = false,
             notice = s.notice.takeUnless { it in EDIT_NOTICES }, noticeError = s.noticeError.takeUnless { s.notice in EDIT_NOTICES })
     }
 
@@ -701,7 +720,7 @@ class ItemDetailPresenter internal constructor(
         } else {
             dropPhoto()
             beforePick = PhotoDraft.Keep
-            base.copy(item = saved, draft = null, fieldErrors = emptySet())
+            base.copy(item = saved, draft = null, fieldErrors = emptySet(), discardPrompt = false)
         }
         onLoaded()
     }
@@ -709,14 +728,14 @@ class ItemDetailPresenter internal constructor(
     /** The item no longer exists (C4 NOT_FOUND): nothing of it stays. */
     private fun showGone(error: ClientError) {
         cancelCommands()
-        mutableState.value = mutableState.value.copy(item = null, loading = false, error = error, draft = null, fieldErrors = emptySet(),
+        mutableState.value = mutableState.value.copy(item = null, loading = false, error = error, draft = null, fieldErrors = emptySet(), discardPrompt = false,
             saving = false, delete = null, reanalyzing = false)
     }
 
     private fun markDeleted() {
         invalidate()
         cancelCommands()
-        mutableState.value = mutableState.value.copy(deleted = true, delete = null, draft = null, fieldErrors = emptySet(),
+        mutableState.value = mutableState.value.copy(deleted = true, delete = null, draft = null, fieldErrors = emptySet(), discardPrompt = false,
             saving = false, reanalyzing = false, loading = false)
     }
 
@@ -751,7 +770,8 @@ class ItemDetailPresenter internal constructor(
     }
 
     private companion object {
-        val EDIT_CONFLICTS = setOf("WISHLIST_ITEM_VERSION_CONFLICT", "WISHLIST_ITEM_STATE_CONFLICT")
+        const val STATE_CONFLICT = "WISHLIST_ITEM_STATE_CONFLICT"
+        val EDIT_CONFLICTS = setOf("WISHLIST_ITEM_VERSION_CONFLICT", STATE_CONFLICT)
         val RETRY_SAME_KEY = setOf(ErrorKind.NETWORK, ErrorKind.TIMEOUT, ErrorKind.SERVER)
         val EDIT_NOTICES = setOf(DetailNoticeKind.SAVE_FAILED, DetailNoticeKind.CHANGED_ELSEWHERE, DetailNoticeKind.PHOTO_FAILED)
         /** Server `details.fields` of ITEM-04/07 → the screen's fields. */
