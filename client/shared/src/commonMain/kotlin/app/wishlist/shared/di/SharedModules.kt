@@ -5,6 +5,7 @@ import app.wishlist.shared.core.ApiId
 import app.wishlist.shared.core.AuthSession
 import app.wishlist.shared.core.Clock
 import app.wishlist.shared.core.IdGenerator
+import app.wishlist.shared.core.ItemChanges
 import app.wishlist.shared.core.MutableAuthSession
 import app.wishlist.shared.core.RuntimeDispatchers
 import app.wishlist.shared.data.fake.DebugAnalysisDriver
@@ -13,11 +14,13 @@ import app.wishlist.shared.data.fake.FakePurposeRepository
 import app.wishlist.shared.data.fake.FakeCategoryRepository
 import app.wishlist.shared.data.fake.FakeHomeRepository
 import app.wishlist.shared.data.fake.FakeItemListRepository
+import app.wishlist.shared.data.fake.FakeItemMutationRepository
 import app.wishlist.shared.data.fake.FakeItemRepository
 import app.wishlist.shared.data.fake.FakeStore
 import app.wishlist.shared.data.local.CachedGetItemRepository
 import app.wishlist.shared.data.local.CachedHomeRepository
 import app.wishlist.shared.data.local.CachedItemListRepository
+import app.wishlist.shared.data.local.CachedItemMutationRepository
 import app.wishlist.shared.data.local.LazyDriver
 import app.wishlist.shared.data.local.SqlLocalStore
 import app.wishlist.shared.data.local.StoreLease
@@ -28,6 +31,7 @@ import app.wishlist.shared.data.remote.RemotePurposeRepository
 import app.wishlist.shared.data.remote.RemoteCategoryRepository
 import app.wishlist.shared.data.remote.RemoteHomeRepository
 import app.wishlist.shared.data.remote.RemoteItemListRepository
+import app.wishlist.shared.data.remote.RemoteItemMutationRepository
 import app.wishlist.shared.data.remote.RemoteItemRepository
 import app.wishlist.shared.data.remote.createWishlistHttpClient
 import app.wishlist.shared.repository.CatalogRepository
@@ -39,6 +43,7 @@ import app.wishlist.shared.repository.GetItemRepository
 import app.wishlist.shared.repository.HomeRepository
 import app.wishlist.shared.repository.LocalStore
 import app.wishlist.shared.repository.SnapshotCreateItemRepository
+import app.wishlist.shared.repository.SnapshotItemMutationRepository
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngine
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -162,6 +167,7 @@ internal val ITEM_01_DELEGATE = named("ITEM_01")
 internal val ITEM_03_DELEGATE = named("ITEM_03")
 internal val ITEM_02_DELEGATE = named("ITEM_02")
 internal val HOME_DELEGATE = named("HOME")
+internal val ITEM_MUTATION_DELEGATE = named("ITEM_MUTATIONS")
 
 /**
  * The runtime graph. Every component gets the one [MutableAuthSession] of this graph. Fake parts
@@ -231,6 +237,26 @@ private fun coreModule(env: RuntimeEnvironment, storeLease: StoreLease) = module
         RoutedHomeRepository(homeBackend(env.bindings.backendOf(ApiId.HOME_01)), homeBackend(env.bindings.backendOf(ApiId.HOME_02)))
     }
     single<HomeRepository> { CachedHomeRepository(get(HOME_DELEGATE), get(), get()) }
+    // The runtime's one change bus: the mutation decorator publishes, C8 presenters consume.
+    single { ItemChanges() }
+    // ITEM-04~08 each follow their own binding; the routed set is wrapped once by the cache/change decorator.
+    single<SnapshotItemMutationRepository>(ITEM_MUTATION_DELEGATE) {
+        val b = env.bindings
+        RoutedItemMutationRepository(
+            edit = mutationBackend(b.backendOf(ApiId.ITEM_04)),
+            delete = mutationBackend(b.backendOf(ApiId.ITEM_05)),
+            reanalyze = mutationBackend(b.backendOf(ApiId.ITEM_06)),
+            complete = mutationBackend(b.backendOf(ApiId.ITEM_07)),
+            review = mutationBackend(b.backendOf(ApiId.ITEM_08)),
+        )
+    }
+    single<SnapshotItemMutationRepository> { CachedItemMutationRepository(get(ITEM_MUTATION_DELEGATE), get(), get(), get()) }
+}
+
+private fun Scope.mutationBackend(backend: Backend): SnapshotItemMutationRepository = when (backend) {
+    Backend.FAKE -> get<FakeItemMutationRepository>()
+    Backend.REMOTE -> get<RemoteItemMutationRepository>()
+    Backend.UNAVAILABLE -> UnavailableItemMutationRepository
 }
 
 private fun Scope.homeBackend(backend: Backend): HomeRepository = when (backend) {
@@ -260,6 +286,7 @@ private fun fakeModule() = module {
     single { FakePurposeRepository(get()) }
     single { FakeItemListRepository(get()) }
     single { FakeHomeRepository(get()) }
+    single { FakeItemMutationRepository(get()) }
 }
 
 private fun remoteModule(env: RuntimeEnvironment, remote: RemoteConfig) = module {
@@ -273,6 +300,7 @@ private fun remoteModule(env: RuntimeEnvironment, remote: RemoteConfig) = module
     single { RemotePurposeRepository(get(), get()) }
     single { RemoteItemListRepository(get(), get()) }
     single { RemoteHomeRepository(get(), get()) }
+    single { RemoteItemMutationRepository(get(), get()) }
 }
 
 /** Item API implementation for one explicit binding (FakeItemRepository/RemoteItemRepository implement both). */
@@ -284,7 +312,9 @@ private inline fun <reified T : Any> Scope.itemBackend(backend: Backend): T = wh
 
 /** The backend a resolved item delegate actually is (the verification target, not the bindings). */
 internal fun backendOf(delegate: Any): Backend = when (delegate) {
-    is FakePurposeRepository, is FakeItemRepository, is FakeCategoryRepository, is FakeItemListRepository, is FakeHomeRepository -> Backend.FAKE
-    is RemotePurposeRepository, is RemoteItemRepository, is RemoteCategoryRepository, is RemoteItemListRepository, is RemoteHomeRepository -> Backend.REMOTE
+    is FakePurposeRepository, is FakeItemRepository, is FakeCategoryRepository, is FakeItemListRepository, is FakeHomeRepository,
+    is FakeItemMutationRepository -> Backend.FAKE
+    is RemotePurposeRepository, is RemoteItemRepository, is RemoteCategoryRepository, is RemoteItemListRepository, is RemoteHomeRepository,
+    is RemoteItemMutationRepository -> Backend.REMOTE
     else -> Backend.UNAVAILABLE
 }

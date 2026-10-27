@@ -98,7 +98,29 @@ class DebugControls internal constructor(
         }
     }
 
+    /**
+     * C8: changes an item's name as another device would (version + 1, Fake ITEM-04 rules), so the
+     * open edit's save meets WISHLIST_ITEM_VERSION_CONFLICT.
+     */
+    suspend fun editItemElsewhere(itemId: String, name: String): ClientResult<Unit> = withContext(io) {
+        when (val current = fake.get(itemId)) {
+            is ClientResult.Failure -> current
+            is ClientResult.Success -> when (val updated = fake.editItem(itemId, current.value.version,
+                app.wishlist.shared.model.ItemEdit(name = app.wishlist.shared.model.Change.Set(name)))) {
+                is ClientResult.Failure -> updated
+                is ClientResult.Success -> ClientResult.Success(Unit)
+            }
+        }
+    }
+
+    /** C8: the next Fake [api] call (ITEM-04~08 only) fails with [kind]/[code] (save failure, offline, 409 paths). */
+    fun failNextItemMutation(api: ApiId, kind: ErrorKind, code: String? = null) {
+        require(api in ITEM_MUTATIONS) { "Only ITEM-04~08 can be failed here" }
+        fake.failNext(api, ClientError(kind, code))
+    }
+
     private companion object {
         val READY_WAIT = 30.seconds
+        val ITEM_MUTATIONS = setOf(ApiId.ITEM_04, ApiId.ITEM_05, ApiId.ITEM_06, ApiId.ITEM_07, ApiId.ITEM_08)
     }
 }

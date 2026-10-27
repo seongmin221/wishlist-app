@@ -7,6 +7,7 @@ import app.wishlist.shared.core.canonicalUuidOrNull
 import app.wishlist.shared.domain.sanitizeAllowedActions
 import app.wishlist.shared.model.*
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
 import kotlin.time.Instant
@@ -51,6 +52,7 @@ internal fun mapItem(dto: WishlistItemDto): ClientResult<WishlistItem> {
     val analysisStatus = enumOr(dto.analysis.status, AnalysisStatus.UNKNOWN)
     val requiredAction = enumOr(dto.requiredAction, RequiredAction.UNKNOWN)
     val serverActions = dto.allowedActions.mapNotNullTo(mutableSetOf()) { enumOrNull<ItemAction>(it) }
+    val deletionImpact = dto.deletionImpact?.let { mapDeletionImpact(it) ?: return invalid }
 
     return ClientResult.Success(
         WishlistItem(
@@ -68,6 +70,7 @@ internal fun mapItem(dto: WishlistItemDto): ClientResult<WishlistItem> {
                 metadataCheckedAt = metadataCheckedAt.value,
                 nameSource = dto.product.nameSource?.let { enumOr(it, ValueSource.UNKNOWN) },
                 imageSource = dto.product.imageSource?.let { enumOr(it, ValueSource.UNKNOWN) },
+                imageMediaId = dto.product.imageMediaId?.let { canonicalUuidOrNull(it) ?: it },
             ),
             category = ItemCategory(
                 id = dto.category.id,
@@ -93,8 +96,21 @@ internal fun mapItem(dto: WishlistItemDto): ClientResult<WishlistItem> {
             manualCompletionAt = manualCompletionAt.value,
             allowedActions = sanitizeAllowedActions(analysisStatus, requiredAction, serverActions),
             clientCreatedAt = clientCreatedAt.value,
+            deletionImpact = deletionImpact,
         ),
     )
+}
+
+/** Null when malformed: a purpose ID that is not a UUID, or counts that are not nonnegative JSON integers. */
+private fun mapDeletionImpact(dto: DeletionImpactDto): DeletionImpact? {
+    val purpose = dto.purpose ?: return DeletionImpact(null)
+    fun count(raw: JsonElement) = (raw as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull?.takeIf { it >= 0 }
+    return DeletionImpact(PurposeImpact(
+        id = canonicalUuidOrNull(purpose.id) ?: return null,
+        name = purpose.name,
+        candidateCount = count(purpose.candidateCount) ?: return null,
+        remainingCount = count(purpose.remainingCount) ?: return null,
+    ))
 }
 
 private inline fun <reified E : Enum<E>> enumOrNull(raw: String): E? = enumValues<E>().firstOrNull { it.name == raw }

@@ -2,7 +2,12 @@
 
 package app.wishlist.shared.di
 
+import app.wishlist.shared.core.ApiId
 import app.wishlist.shared.core.AuthProvider
+import app.wishlist.shared.core.ErrorKind
+import app.wishlist.shared.data.fake.error
+import app.wishlist.shared.model.Change
+import app.wishlist.shared.model.ItemEdit
 import app.wishlist.shared.core.Clock
 import app.wishlist.shared.core.IdGenerator
 import app.wishlist.shared.core.RuntimeDispatchers
@@ -113,6 +118,23 @@ class RuntimeDebugControlsTest {
         runCurrent()
         assertTrue(runtime.localStore().pending().successValue().isEmpty())
         assertEquals(2, submissions.view.value!!.processing.size)
+        runtime.close()
+    }
+
+    @Test fun itemControlsChangeTheItemElsewhereAndFailTheNextMutation() = runTest {
+        val apis = listOf(ApiId.ITEM_04, ApiId.ITEM_05, ApiId.ITEM_06, ApiId.ITEM_07, ApiId.ITEM_08)
+        val runtime = createRuntime(debugBindings(*apis.map { it to Backend.FAKE }.toTypedArray()), dispatcher = StandardTestDispatcher(testScheduler))
+        runtime.startDebugSession(); advanceUntilIdle()
+        runtime.auth().signIn(AuthProvider.GOOGLE).successValue(); advanceUntilIdle()
+        val controls = assertNotNull(runtime.debugControls())
+        val seeded = runtime.catalogRepository().items(null, null).successValue().first()
+        controls.editItemElsewhere(seeded.id, "다른 기기에서 바꾼 이름").successValue()
+        val conflict = runtime.itemMutationRepository().edit(seeded.id, seeded.version, ItemEdit(brand = Change.Clear)).error()
+        assertEquals("WISHLIST_ITEM_VERSION_CONFLICT" to seeded.version + 1, conflict.code to conflict.currentVersion)
+
+        controls.failNextItemMutation(ApiId.ITEM_05, ErrorKind.NETWORK)
+        assertEquals(ErrorKind.NETWORK, runtime.itemMutationRepository().delete(seeded.id).error().kind)
+        runtime.itemMutationRepository().delete(seeded.id).successValue()
         runtime.close()
     }
 }

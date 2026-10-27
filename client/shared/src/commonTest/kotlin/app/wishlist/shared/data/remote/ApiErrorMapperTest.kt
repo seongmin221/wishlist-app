@@ -48,6 +48,7 @@ class ApiErrorMapperTest {
             HttpStatusCode.PermanentRedirect to ErrorKind.INVALID_RESPONSE,
             HttpStatusCode.Forbidden to ErrorKind.INVALID_RESPONSE,
             HttpStatusCode.NoContent to ErrorKind.INVALID_RESPONSE,
+            HttpStatusCode.Gone to ErrorKind.CONFLICT,
         )
         expected.forEach { (status, kind) -> assertEquals(kind, map(status).kind, status.toString()) }
     }
@@ -101,6 +102,40 @@ class ApiErrorMapperTest {
         assertNull(map(HttpStatusCode.TooManyRequests, "", mapOf("Retry-After" to "-5")).retryAfterSeconds)
         assertNull(map(HttpStatusCode.TooManyRequests).retryAfterSeconds)
         assertNull(map(HttpStatusCode.InternalServerError, "", mapOf("Retry-After" to "5")).retryAfterSeconds)
+    }
+
+    @Test
+    fun serviceUnavailableAlsoReadsRetryAfter() = runTest {
+        val busy = map(HttpStatusCode.ServiceUnavailable, envelope("MEDIA_BUSY"), mapOf("Retry-After" to "2"))
+        assertEquals(ClientError(ErrorKind.SERVER, "MEDIA_BUSY", "rid", retryAfterSeconds = 2L), busy)
+        assertNull(map(HttpStatusCode.ServiceUnavailable, envelope("MEDIA_STORAGE_UNAVAILABLE")).retryAfterSeconds)
+        assertNull(map(HttpStatusCode.BadGateway, "", mapOf("Retry-After" to "2")).retryAfterSeconds)
+    }
+
+    @Test
+    fun goneIsAConflictThatKeepsItsCode() = runTest {
+        // ErrorKind is closed for Swift's exhaustive switches: 410 joins CONFLICT and the code tells them apart.
+        assertEquals(ClientError(ErrorKind.CONFLICT, "MEDIA_UPLOAD_EXPIRED", "rid"), map(HttpStatusCode.Gone, envelope("MEDIA_UPLOAD_EXPIRED")))
+        assertEquals(ErrorKind.CONFLICT, map(HttpStatusCode.Gone).kind)
+    }
+
+    @Test
+    fun reasonIsReadFromDetails() = runTest {
+        val invalid = map(HttpStatusCode.UnprocessableEntity, envelope("MEDIA_INVALID_IMAGE", details = """{"reason":"METADATA_PRESENT"}"""))
+        assertEquals(ClientError(ErrorKind.VALIDATION, "MEDIA_INVALID_IMAGE", "rid", reason = "METADATA_PRESENT"), invalid)
+        for (details in listOf("""{"reason":5}""", """{"reason":""}""", """{"reason":null}""", "{}")) {
+            assertNull(map(HttpStatusCode.UnprocessableEntity, envelope("MEDIA_INVALID_IMAGE", details = details)).reason, details)
+        }
+    }
+
+    @Test
+    fun itemMutationConflictsCarryTheCurrentVersion() = runTest {
+        for (code in listOf("WISHLIST_ITEM_VERSION_CONFLICT", "WISHLIST_ITEM_STATE_CONFLICT")) {
+            assertEquals(ClientError(ErrorKind.CONFLICT, code, "rid", currentVersion = 4),
+                map(HttpStatusCode.Conflict, envelope(code, details = """{"currentVersion":4}""")))
+        }
+        val limited = map(HttpStatusCode.TooManyRequests, envelope("WISHLIST_ITEM_REANALYSIS_RATE_LIMITED"), mapOf("Retry-After" to "17"))
+        assertEquals(ClientError(ErrorKind.RATE_LIMITED, "WISHLIST_ITEM_REANALYSIS_RATE_LIMITED", "rid", retryAfterSeconds = 17L), limited)
     }
 
     @Test

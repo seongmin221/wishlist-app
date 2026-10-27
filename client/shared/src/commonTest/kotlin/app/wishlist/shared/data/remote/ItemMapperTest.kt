@@ -270,4 +270,35 @@ class ItemMapperTest {
     @Test fun garbage_bodies_never_throw() {
         listOf("", "not json", "[]", "null", "42", "\"x\"", "{", "{}").forEach { assertInvalid(parseItem(it)) }
     }
+
+    @Test fun user_photo_media_id_and_image_key() {
+        val photo = mapped("product.imageMediaId" to "\"7F1C8B0E-1D52-4A4F-9A58-0B7B1F6A2C11\"", "product.imageSource" to "\"USER\"").successValue()
+        assertEquals("7f1c8b0e-1d52-4a4f-9a58-0b7b1f6a2c11", photo.product.imageMediaId)
+        assertEquals("media:7f1c8b0e-1d52-4a4f-9a58-0b7b1f6a2c11", photo.product.imageKey)
+        // A media ID without a signed URL yet: the key stays stable, the image is a placeholder.
+        assertEquals("media:7f1c8b0e-1d52-4a4f-9a58-0b7b1f6a2c11",
+            mapped("product.imageMediaId" to "\"7f1c8b0e-1d52-4a4f-9a58-0b7b1f6a2c11\"", "product.imageUrl" to "null").successValue().product.imageKey)
+        val external = mapped().successValue()
+        assertNull(external.product.imageMediaId)
+        assertEquals("https://img.example/h.png", external.product.imageKey)
+        assertNull(mapped("product.imageUrl" to "null").successValue().product.imageKey)
+        assertInvalid(mapped("product.imageMediaId" to "5"))
+    }
+
+    @Test fun deletion_impact_is_read_only_when_present() {
+        assertNull(mapped().successValue().deletionImpact)
+        assertEquals(DeletionImpact(null), mapped("deletionImpact" to """{"purpose":null}""").successValue().deletionImpact)
+        val purpose = """{"purpose":{"id":"00000000-0000-4000-8000-0000000000AA","name":"출퇴근","candidateCount":3,"remainingCount":2}}"""
+        assertEquals(DeletionImpact(PurposeImpact("00000000-0000-4000-8000-0000000000aa", "출퇴근", 3, 2)),
+            mapped("deletionImpact" to purpose).successValue().deletionImpact)
+        assertEquals(DeletionImpact(PurposeImpact("00000000-0000-4000-8000-0000000000aa", "출퇴근", 1, 0)),
+            mapped("deletionImpact" to purpose.replace("3", "1").replace(""""remainingCount":2""", """"remainingCount":0""")).successValue().deletionImpact)
+        listOf(
+            """[]""", """{"purpose":5}""", """{"purpose":{"id":"x","name":"n","candidateCount":1,"remainingCount":0}}""",
+            """{"purpose":{"id":"00000000-0000-4000-8000-0000000000aa","name":null,"candidateCount":1,"remainingCount":0}}""",
+            """{"purpose":{"id":"00000000-0000-4000-8000-0000000000aa","name":"n","candidateCount":"1","remainingCount":0}}""",
+            """{"purpose":{"id":"00000000-0000-4000-8000-0000000000aa","name":"n","candidateCount":1,"remainingCount":-1}}""",
+            """{"purpose":{"id":"00000000-0000-4000-8000-0000000000aa","name":"n","candidateCount":1}}""",
+        ).forEach { assertInvalid(mapped("deletionImpact" to it), it) }
+    }
 }

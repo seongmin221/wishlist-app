@@ -27,8 +27,7 @@ import kotlin.uuid.Uuid
  */
 internal class FakeStore(private val session: AuthSession, private val clock: Clock, private val ids: IdGenerator) {
     /** [heldAnalysis]: a seeded board card that stays PROCESSING; [completeDueAnalyses] skips it. */
-    private data class Entry(var item: WishlistItem, var analysisGeneration: Int = 1,
-        val retryAttempts: MutableSet<String> = mutableSetOf(), val heldAnalysis: Boolean = false)
+    private data class Entry(var item: WishlistItem, var analysisGeneration: Int = 1, val heldAnalysis: Boolean = false)
     private class OwnerStore {
         val entries = mutableMapOf<String, Entry>()
         val submissionIds = mutableMapOf<String, String>()
@@ -42,6 +41,8 @@ internal class FakeStore(private val session: AuthSession, private val clock: Cl
         val purposeRows = mutableMapOf<String, PurposeDetail>()
         val purposeReceipts = mutableMapOf<String, Pair<PurposeCommand, String>>()
         val purposeCreations = mutableListOf<Instant>()
+        /** ITEM-06 receipts by idempotency key: (item ID, start time); kept while the account's data is. */
+        val reanalysisReceipts = mutableMapOf<String, Pair<String, Instant>>()
         var seeded = false
         /** The board seed's first leaf (DEBUG analysis files items there); null before seeding. */
         var firstSeedLeaf: String? = null
@@ -92,7 +93,7 @@ internal class FakeStore(private val session: AuthSession, private val clock: Cl
         val previous = owner.submissionIds[key]?.let { owner.entries.getValue(it).item }
         if (previous != null) {
             if (previous.sourceUrl != command.sourceUrl) failure(ErrorKind.CONFLICT, "IDEMPOTENCY_KEY_REUSED")
-            else ClientResult.Success(previous)
+            else ClientResult.Success(single(owner, previous))
         } else {
             val now = clock.now()
             val item = withPolicy(WishlistItem(
@@ -106,16 +107,16 @@ internal class FakeStore(private val session: AuthSession, private val clock: Cl
             check(item.id !in owner.entries) { "IdGenerator returned an existing item ID" }
             owner.entries[item.id] = Entry(item)
             owner.submissionIds[key] = item.id
-            ClientResult.Success(item)
+            // ITEM-01 is a single-item response too (B7): its deletion impact rides along.
+            ClientResult.Success(single(owner, item))
         }
     }
 
     suspend fun get(id: String): ClientResult<WishlistItem> = request(ApiId.ITEM_03) { owner ->
         val key = canonicalUuidOrNull(id) ?: return@request invalidItemId()
         val item = owner.entries[key]?.item
-        if (item == null || item.lifecycleStatus == LifecycleStatus.DELETED)
-            failure(ErrorKind.NOT_FOUND, "WISHLIST_ITEM_NOT_FOUND")
-        else ClientResult.Success(present(owner, item))
+        if (item == null || item.lifecycleStatus == LifecycleStatus.DELETED) notFound()
+        else ClientResult.Success(single(owner, item))
     }
 
     /** Initializes the current owner's demo namespace once, preserving subsequent edits/replays. */
@@ -242,83 +243,214 @@ internal class FakeStore(private val session: AuthSession, private val clock: Cl
         return ClientResult.Success(Unit)
     }
 
-    suspend fun edit(id: String, expectedVersion: Int, patch: ItemPatch): ClientResult<WishlistItem> =
-        mutate(id, expectedVersion, ItemAction.EDIT) { owner, item -> ClientResult.Success(applyPatch(owner, item, patch)) }
+    // ---- B7 ITEM-04~08: the server's check order (id 400 -> body 422 -> 404 -> version 409 -> state 409 ->
+    // changed text 422 -> changed references 409 category/purpose/media -> 429). ----
 
-    suspend fun manualComplete(id: String, expectedVersion: Int, name: String, categoryId: String): ClientResult<WishlistItem> =
-        mutate(id, expectedVersion, ItemAction.MANUAL_COMPLETE) { owner, item ->
-            if (name.isBlank() || categoryId.isBlank()) failure(ErrorKind.VALIDATION)
-            else ClientResult.Success(applyPatch(owner, item, ItemPatch(name = Patch.Set(name), categoryId = Patch.Set(categoryId)))
-                .copy(manualCompletionAt = clock.now(), reviewStatus = ReviewStatus.CONFIRMED))
-        }
-
-    suspend fun review(id: String, expectedVersion: Int, decision: ReviewDecision, patch: ItemPatch): ClientResult<WishlistItem> =
-        mutate(id, expectedVersion, ItemAction.REVIEW) { owner, item ->
-            ClientResult.Success(applyPatch(owner, item, patch).copy(reviewStatus = when (decision) {
-                ReviewDecision.CONFIRM -> ReviewStatus.CONFIRMED
-                ReviewDecision.DEFER -> ReviewStatus.DEFERRED
-            }))
-        }
-
-    private suspend fun mutate(id: String, expectedVersion: Int, action: ItemAction,
-        transform: (OwnerStore, WishlistItem) -> ClientResult<WishlistItem>): ClientResult<WishlistItem> = request(null) { owner ->
-        val entry = owner.entry(id) ?: return@request missing(id)
-        val item = entry.item
-        when {
-            item.lifecycleStatus != LifecycleStatus.ACTIVE -> notFound()
-            item.version != expectedVersion || action !in item.allowedActions -> conflict(item)
-            else -> when (val result = transform(owner, item)) {
-                is ClientResult.Failure -> result
-                is ClientResult.Success -> {
-                    entry.item = next(result.value)
-                    purposeMembershipChanged(owner, item, entry.item)
-                    ClientResult.Success(present(owner, entry.item))
-                }
-            }
-        }
+    /** The B7 user changes shared by ITEM-04/07/08 (server `ItemChanges`). */
+    private class Changes(
+        val name: Change<String> = Change.Keep, val brand: Change<String> = Change.Keep, val category: Change<String> = Change.Keep,
+        val purpose: Change<String> = Change.Keep, val media: Change<String> = Change.Keep,
+    )
+    private sealed interface Command {
+        data object Edit : Command
+        data object ManualCompletion : Command
+        data class Review(val decision: ReviewDecision) : Command
     }
 
-    suspend fun delete(id: String): ClientResult<Unit> = request(null) { owner ->
-        val entry = owner.entry(id) ?: return@request missing(id)
-        if (entry.item.lifecycleStatus != LifecycleStatus.DELETED) {
-            val previous = entry.item
-            entry.item = next(entry.item.copy(lifecycleStatus = LifecycleStatus.DELETED))
-            purposeMembershipChanged(owner, previous, entry.item)
+    suspend fun editItem(id: String, expectedVersion: Int, edit: ItemEdit, expected: SessionSnapshot? = null): ClientResult<WishlistItem> =
+        request(ApiId.ITEM_04, expected) { owner ->
+            if (canonicalUuidOrNull(id) == null) return@request invalidItemId()
+            // A PATCH without any edit field is a structural error: no field names.
+            if (edit.isEmpty) return@request invalidInput(emptySet())
+            invalidBody(expectedVersion, edit.categoryId, edit.purposeId, edit.mediaId)?.let { return@request it }
+            mutate(owner, id, expectedVersion, ItemAction.EDIT, Command.Edit,
+                Changes(edit.name, edit.brand, edit.categoryId, edit.purposeId, edit.mediaId))
         }
+
+    suspend fun completeManually(id: String, expectedVersion: Int, completion: ManualCompletion, expected: SessionSnapshot? = null): ClientResult<WishlistItem> =
+        request(ApiId.ITEM_07, expected) { owner ->
+            if (canonicalUuidOrNull(id) == null) return@request invalidItemId()
+            val category = Change.Set(completion.categoryId)
+            invalidBody(expectedVersion, category, completion.purposeId, completion.mediaId)?.let { return@request it }
+            mutate(owner, id, expectedVersion, ItemAction.MANUAL_COMPLETE, Command.ManualCompletion,
+                Changes(Change.Set(completion.name), completion.brand, category, completion.purposeId, completion.mediaId))
+        }
+
+    suspend fun decideReview(id: String, expectedVersion: Int, command: ReviewCommand, expected: SessionSnapshot? = null): ClientResult<WishlistItem> =
+        request(ApiId.ITEM_08, expected) { owner ->
+            if (canonicalUuidOrNull(id) == null) return@request invalidItemId()
+            invalidBody(expectedVersion, command.categoryId, command.purposeId, Change.Keep)?.let { return@request it }
+            mutate(owner, id, expectedVersion, ItemAction.REVIEW, Command.Review(command.decision),
+                Changes(category = command.categoryId, purpose = command.purposeId))
+        }
+
+    /** ITEM-05 (no version): ACTIVE, PROCESSING included, becomes a tombstone; deleting a tombstone again succeeds. */
+    suspend fun delete(id: String, expected: SessionSnapshot? = null): ClientResult<Unit> = request(ApiId.ITEM_05, expected) { owner ->
+        if (canonicalUuidOrNull(id) == null) return@request invalidItemId()
+        val entry = owner.entry(id) ?: return@request notFound()
+        val item = entry.item
+        if (item.lifecycleStatus == LifecycleStatus.DELETED) return@request ClientResult.Success(Unit)
+        if (ItemAction.DELETE !in evaluateItem(item).allowedActions) return@request stateConflict(item)
+        // A running analysis is left behind: results for a non-ACTIVE item are ignored (applyAnalysis).
+        entry.item = next(item.copy(lifecycleStatus = LifecycleStatus.DELETED))
+        purposeMembershipChanged(owner, item, entry.item)
         ClientResult.Success(Unit)
     }
 
-    suspend fun reanalyze(id: String, attemptRequestId: String): ClientResult<WishlistItem> = request(null) { owner ->
-        val entry = owner.entry(id) ?: return@request missing(id)
-        val item = entry.item
-        when {
-            item.lifecycleStatus != LifecycleStatus.ACTIVE -> notFound()
-            attemptRequestId in entry.retryAttempts -> ClientResult.Success(item)
-            ItemAction.REANALYZE !in item.allowedActions -> conflict(item)
-            else -> {
-                entry.retryAttempts.add(attemptRequestId)
-                entry.analysisGeneration += 1
-                entry.item = next(item.copy(analysis = ItemAnalysis(AnalysisStatus.PROCESSING)))
-                ClientResult.Success(entry.item)
+    /**
+     * ITEM-06. The key's receipt replays first (before state and limit checks): the same key for the
+     * same item is that item now, for another item IDEMPOTENCY_KEY_REUSED, for a deleted one 404.
+     * A new attempt needs ACTIVE + FAILED_RETRYABLE + no manual completion and the owner's budget
+     * (10 starts in the last 60 seconds); it starts a new generation and keeps user values and review.
+     */
+    suspend fun reanalyze(id: String, idempotencyKey: String, expected: SessionSnapshot? = null): ClientResult<WishlistItem> =
+        request(ApiId.ITEM_06, expected) { owner ->
+            val itemKey = canonicalUuidOrNull(id) ?: return@request invalidItemId()
+            val key = canonicalUuidOrNull(idempotencyKey) ?: return@request failure(ErrorKind.VALIDATION, "INVALID_IDEMPOTENCY_KEY")
+            owner.reanalysisReceipts[key]?.let { (target, _) ->
+                if (target != itemKey) return@request failure(ErrorKind.CONFLICT, "IDEMPOTENCY_KEY_REUSED")
+                val current = owner.entries[target]?.item?.takeUnless { it.lifecycleStatus == LifecycleStatus.DELETED }
+                    ?: return@request notFound()
+                return@request ClientResult.Success(single(owner, current))
             }
+            val entry = owner.entries[itemKey]?.takeUnless { it.item.lifecycleStatus == LifecycleStatus.DELETED }
+                ?: return@request notFound()
+            val item = entry.item
+            if (ItemAction.REANALYZE !in evaluateItem(item).allowedActions) return@request stateConflict(item)
+            val now = clock.now()
+            val recent = owner.reanalysisReceipts.values.map { it.second }.filter { now - it < REANALYSIS_WINDOW }
+            if (recent.size >= REANALYSIS_PER_WINDOW) {
+                val wait = (recent.min() + REANALYSIS_WINDOW - now).inWholeNanoseconds
+                return@request ClientResult.Failure(ClientError(ErrorKind.RATE_LIMITED, "WISHLIST_ITEM_REANALYSIS_RATE_LIMITED",
+                    retryAfterSeconds = maxOf(1L, (wait + 999_999_999) / 1_000_000_000)))
+            }
+            entry.analysisGeneration += 1
+            entry.item = next(item.copy(analysis = ItemAnalysis(AnalysisStatus.PROCESSING)))
+            owner.reanalysisReceipts[key] = itemKey to now
+            ClientResult.Success(single(owner, entry.item))
         }
+
+    /** Body value errors (server parser): a nonpositive version and malformed category/purpose/media IDs, all at once. */
+    private fun invalidBody(expectedVersion: Int, category: Change<String>, purpose: Change<String>, media: Change<String>): ClientResult.Failure? {
+        val fields = mutableSetOf<String>()
+        if (expectedVersion <= 0) fields += "expectedVersion"
+        (category as? Change.Set)?.value?.let { if (FakeTaxonomy.leaf(it) == null && canonicalUuidOrNull(it) == null) fields += "categoryId" }
+        (purpose as? Change.Set)?.value?.let { if (canonicalUuidOrNull(it) == null) fields += "purposeId" }
+        (media as? Change.Set)?.value?.let { if (canonicalUuidOrNull(it) == null) fields += "mediaId" }
+        return if (fields.isEmpty()) null else invalidInput(fields)
     }
 
-    private fun applyPatch(owner: OwnerStore, item: WishlistItem, patch: ItemPatch): WishlistItem = item.copy(
-        product = item.product.copy(
-            name = patch.name.valueOr(item.product.name), imageUrl = patch.imageUrl.valueOr(item.product.imageUrl),
-            nameSource = if (patch.name is Patch.Set) ValueSource.USER else item.product.nameSource,
-            imageSource = if (patch.imageUrl is Patch.Set) ValueSource.USER else item.product.imageSource,
-        ),
-        category = when (val value = patch.categoryId) {
-            Patch.Unchanged -> item.category
-            is Patch.Set -> category(owner, value.value, if(value.value == null) ValueSource.UNASSIGNED else ValueSource.USER)
-        },
-        purpose = when (val value = patch.purposeId) {
-            Patch.Unchanged -> item.purpose
-            is Patch.Set -> value.value?.let { purpose(owner, it, ValueSource.USER) } ?: ItemPurpose()
-        },
-    )
+    /** Server `ItemMutationService.mutate` on the owner's locked row. */
+    private fun mutate(owner: OwnerStore, id: String, expectedVersion: Int, required: ItemAction, command: Command, changes: Changes): ClientResult<WishlistItem> {
+        val entry = owner.entry(id)?.takeUnless { it.item.lifecycleStatus == LifecycleStatus.DELETED } ?: return notFound()
+        val item = entry.item
+        if (item.version != expectedVersion) return failure(ErrorKind.CONFLICT, "WISHLIST_ITEM_VERSION_CONFLICT", currentVersion = item.version)
+        if (required !in evaluateItem(item).allowedActions) return stateConflict(item)
+        val plan = plan(owner, item, changes, command)
+        val invalidText = plan.textFields.filterTo(mutableSetOf()) { field ->
+            !validItemText(if (field == "name") plan.next.product.name else plan.next.product.brand)
+        }
+        if (invalidText.isNotEmpty()) return invalidInput(invalidText)
+        plan.categoryToCheck?.let { if (FakeTaxonomy.leaf(it) == null && owner.custom(it) == null) return failure(ErrorKind.CONFLICT, "CATEGORY_NOT_AVAILABLE") }
+        plan.purposeToCheck?.let { if (it !in owner.purposeRows) return failure(ErrorKind.CONFLICT, "PURPOSE_NOT_AVAILABLE") }
+        // C8 Task 1: the Fake has no media store yet, so no media ID can be linked.
+        plan.mediaToLink?.let { return failure(ErrorKind.CONFLICT, "MEDIA_NOT_AVAILABLE") }
+        // Manual completion always records its time, even over values a prior edit already stored.
+        if (plan.next == item && command != Command.ManualCompletion) return ClientResult.Success(single(owner, item))
+        val written = if (command == Command.ManualCompletion) plan.next.copy(manualCompletionAt = clock.now()) else plan.next
+        entry.item = next(written)
+        purposeMembershipChanged(owner, item, entry.item)
+        return ClientResult.Success(single(owner, entry.item))
+    }
+
+    private class Plan(val next: WishlistItem, val textFields: Set<String>, val categoryToCheck: String?, val purposeToCheck: String?, val mediaToLink: String?)
+
+    /**
+     * Server `ItemChangePlan`: only values that differ from the stored ones change (USER source) and are
+     * checked. Purpose Clear on an unassigned/AI purpose records "no purpose" as the user's (USER).
+     * Manual completion records name and category as USER even when unchanged.
+     */
+    private fun plan(owner: OwnerStore, item: WishlistItem, changes: Changes, command: Command): Plan {
+        val forceUser = command == Command.ManualCompletion
+        var next = item
+        val text = mutableSetOf<String>()
+        (changes.name as? Change.Set)?.value?.let { name ->
+            if (name != item.product.name) text += "name"
+            if (name != item.product.name || forceUser) next = next.copy(product = next.product.copy(name = name, nameSource = ValueSource.USER))
+        }
+        val brand = when (val change = changes.brand) { Change.Keep -> item.product.brand; is Change.Set -> change.value; Change.Clear -> null }
+        if (brand != item.product.brand) {
+            if (brand != null) text += "brand"
+            next = next.copy(product = next.product.copy(brand = brand))
+        }
+        var categoryToCheck: String? = null
+        var categoryChanged = false
+        (changes.category as? Change.Set)?.value?.let { raw ->
+            val target = canonicalUuidOrNull(raw) ?: raw
+            val same = item.category.id == target
+            if (!same) { categoryToCheck = target; categoryChanged = true }
+            if (!same || forceUser) next = next.copy(category = category(owner, target, ValueSource.USER))
+        }
+        var purposeToCheck: String? = null
+        var purposeChanged = false
+        if (changes.purpose != Change.Keep) {
+            val target = (changes.purpose as? Change.Set)?.value?.let { canonicalUuidOrNull(it) ?: it }
+            if (target != item.purpose.id || (target == null && item.purpose.source != ValueSource.USER)) {
+                if (target != item.purpose.id) purposeToCheck = target
+                purposeChanged = true
+                next = next.copy(purpose = target?.let { purpose(owner, it, ValueSource.USER) } ?: ItemPurpose(null, ValueSource.USER))
+            }
+        }
+        var mediaToLink: String? = null
+        if (changes.media != Change.Keep) {
+            val target = (changes.media as? Change.Set)?.value?.let { canonicalUuidOrNull(it) ?: it }
+            if (target != item.product.imageMediaId) {
+                mediaToLink = target
+                if (target == null) next = next.copy(product = next.product.copy(imageMediaId = null,
+                    imageSource = if (next.product.imageUrl == null) null else ValueSource.AI))
+            }
+        }
+        val review = when (command) {
+            Command.Edit -> if (categoryChanged || purposeChanged) reviewAfterEdit(next) else next.reviewStatus
+            Command.ManualCompletion -> ReviewStatus.CONFIRMED
+            is Command.Review -> if (command.decision == ReviewDecision.CONFIRM) ReviewStatus.CONFIRMED else ReviewStatus.DEFERRED
+        }
+        return Plan(next.copy(reviewStatus = review), text, categoryToCheck, purposeToCheck, mediaToLink)
+    }
+
+    /** B7 decision 3: a PENDING/DEFERRED item is confirmed once no AI category or AI purpose connection remains. */
+    private fun reviewAfterEdit(item: WishlistItem): ReviewStatus {
+        if (item.reviewStatus != ReviewStatus.PENDING && item.reviewStatus != ReviewStatus.DEFERRED) return item.reviewStatus
+        val aiCategory = item.category.source == ValueSource.AI && item.category.id != null
+        val aiPurpose = item.purpose.source == ValueSource.AI && item.purpose.id != null
+        return if (aiCategory || aiPurpose) item.reviewStatus else ReviewStatus.CONFIRMED
+    }
+
+    /** Server `ItemTextRules`: 1~200 code points, one line, no invisible direction controls, not blank. */
+    private fun validItemText(text: String?): Boolean = text != null && CategoryInputRules.codePoints(text) <= ITEM_TEXT_LIMIT &&
+        !CategoryInputRules.hasForbidden(text, allowLineBreaks = false) && !CategoryInputRules.isBlank(text)
+
+    /** A single-item response (ITEM-03/04/06/07/08): the card representation plus its deletion impact. */
+    private fun single(owner: OwnerStore, item: WishlistItem): WishlistItem = present(owner, item).copy(deletionImpact = deletionImpact(owner, item))
+
+    /** Server `DeletionImpacts.read`: null unless ACTIVE; the purpose's ACTIVE candidates, this item included. */
+    private fun deletionImpact(owner: OwnerStore, item: WishlistItem): DeletionImpact? {
+        if (item.lifecycleStatus != LifecycleStatus.ACTIVE) return null
+        val id = item.purpose.id ?: return DeletionImpact(null)
+        val row = owner.purposeRows[id] ?: return DeletionImpact(null)
+        val count = purposeItems(owner, id).size
+        return DeletionImpact(PurposeImpact(id, row.name, count, count - 1))
+    }
+
+    private fun stateConflict(item: WishlistItem) = failure(ErrorKind.CONFLICT, "WISHLIST_ITEM_STATE_CONFLICT", currentVersion = item.version)
+    private fun invalidInput(fields: Set<String>) = failure(ErrorKind.VALIDATION, "INVALID_WISHLIST_ITEM_INPUT", fields = fields)
+
+    /** PUR-01 SELECT rows: every ACTIVE purpose (at most 30) in activity order, UI style keys. */
+    suspend fun purposeOptions(): ClientResult<List<PurposeOption>> = request(ApiId.PUR_01) { owner ->
+        ClientResult.Success(owner.purposeRows.values.sortedWith(compareByDescending<PurposeDetail> { it.activity.at }.thenByDescending { it.id })
+            .map { PurposeOption(it.id, it.name, it.colorKey, it.iconKey, it.version) })
+    }
+
     /** Like the server's B3 PurposeDto: display fields from the owner's purpose, keys in wire form (`CORAL`, `MUSIC`). */
     private fun purpose(owner: OwnerStore, id: String, source: ValueSource): ItemPurpose {
         val definition = owner.purposeRows[id]
@@ -621,11 +753,9 @@ internal class FakeStore(private val session: AuthSession, private val clock: Cl
         val policy = evaluateItem(item)
         return item.copy(requiredAction = policy.requiredAction, allowedActions = policy.allowedActions)
     }
-    private fun <T> Patch<T>.valueOr(original: T): T = when(this) { Patch.Unchanged -> original; is Patch.Set -> value }
-    private fun notFound() = failure(ErrorKind.NOT_FOUND)
+    private fun notFound() = failure(ErrorKind.NOT_FOUND, "WISHLIST_ITEM_NOT_FOUND")
     private fun invalidItemId() = failure(ErrorKind.VALIDATION, "INVALID_WISHLIST_ITEM_ID")
     private fun missing(id: String) = if (canonicalUuidOrNull(id) == null) invalidItemId() else notFound()
-    private fun conflict(item: WishlistItem) = failure(ErrorKind.CONFLICT, currentVersion = item.version)
     private fun failure(kind: ErrorKind, code: String? = null, currentVersion: Int? = null, fields: Set<String> = emptySet()) =
         ClientResult.Failure(ClientError(kind, code, currentVersion = currentVersion, fields = fields))
 
@@ -636,6 +766,9 @@ internal class FakeStore(private val session: AuthSession, private val clock: Cl
         const val CUSTOM_LIMIT = 20
         const val CREATE_PER_WINDOW = 5
         val CREATE_WINDOW = 60.seconds
+        const val ITEM_TEXT_LIMIT = 200
+        const val REANALYSIS_PER_WINDOW = 10
+        val REANALYSIS_WINDOW = 60.seconds
     }
 }
 

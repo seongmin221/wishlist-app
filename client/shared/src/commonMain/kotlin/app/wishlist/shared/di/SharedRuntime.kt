@@ -10,6 +10,7 @@ import app.wishlist.shared.core.ClientResult
 import app.wishlist.shared.core.Clock
 import app.wishlist.shared.core.ErrorKind
 import app.wishlist.shared.core.IdGenerator
+import app.wishlist.shared.core.ItemChanges
 import app.wishlist.shared.core.MutableAuthSession
 import app.wishlist.shared.core.RuntimeDispatchers
 import app.wishlist.shared.data.fake.BoardSeeds
@@ -27,6 +28,8 @@ import app.wishlist.shared.repository.CreateItemRepository
 import app.wishlist.shared.repository.GetItemRepository
 import app.wishlist.shared.repository.LocalStore
 import app.wishlist.shared.repository.SnapshotCreateItemRepository
+import app.wishlist.shared.repository.ItemMutationRepository
+import app.wishlist.shared.repository.SnapshotItemMutationRepository
 import app.wishlist.shared.submission.SubmissionCoordinator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -183,6 +186,19 @@ class SharedRuntime internal constructor(
     /** HOME-01/02 behind the ready gate (cards refresh the item cache). */
     fun homeRepository(): app.wishlist.shared.repository.HomeRepository =
         GatedHomeRepository(ready, resolveOr<app.wishlist.shared.repository.HomeRepository>(UnavailableHomeRepository) { get() })
+
+    /**
+     * ITEM-04~08 facade: each command's bound backend, wrapped once by the decorator that writes the
+     * result to the item cache and publishes it on this runtime's change bus ([itemChanges]).
+     */
+    fun itemMutationRepository(): ItemMutationRepository = gatedItemMutations()
+
+    /** The same facade with the Kotlin-internal snapshot-bound commands (C8 presenters). */
+    internal fun gatedItemMutations(): SnapshotItemMutationRepository =
+        GatedItemMutationRepository(ready, resolveOr<SnapshotItemMutationRepository>(UnavailableItemMutationRepository) { get() })
+
+    /** This runtime's item change bus (one per graph; an inert one after close). */
+    internal fun itemChanges(): ItemChanges = guard.use { koin.get<ItemChanges>() } ?: ItemChanges()
 
     /** Debug seed catalog (DEBUG); UNAVAILABLE in RELEASE. Not a CAT/PUR/ITEM-02 wire backend. */
     fun catalogRepository(): CatalogRepository =
@@ -392,6 +408,16 @@ class SharedRuntime internal constructor(
         ApiId.PUR_01, ApiId.PUR_02, ApiId.PUR_03, ApiId.PUR_04 -> {
             val routed = koin.get<app.wishlist.shared.repository.PurposeRepository>() as RoutedPurposeRepository
             backendOf(when (apiId) { ApiId.PUR_01 -> routed.summary; ApiId.PUR_02 -> routed.create; ApiId.PUR_03 -> routed.detail; else -> routed.update })
+        }
+        ApiId.ITEM_04, ApiId.ITEM_05, ApiId.ITEM_06, ApiId.ITEM_07, ApiId.ITEM_08 -> {
+            val routed = koin.get<SnapshotItemMutationRepository>(ITEM_MUTATION_DELEGATE) as RoutedItemMutationRepository
+            backendOf(when (apiId) {
+                ApiId.ITEM_04 -> routed.edit
+                ApiId.ITEM_05 -> routed.delete
+                ApiId.ITEM_06 -> routed.reanalyze
+                ApiId.ITEM_07 -> routed.complete
+                else -> routed.review
+            })
         }
         ApiId.HOME_01, ApiId.HOME_02 -> {
             val routed = koin.get<app.wishlist.shared.repository.HomeRepository>(HOME_DELEGATE) as RoutedHomeRepository

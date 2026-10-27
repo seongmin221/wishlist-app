@@ -50,6 +50,15 @@ internal fun parsePurposeCatalog(body: String): ClientResult<PurposeCatalog> = p
     val archive = root.o("archiveSummary")
     PurposeCatalog(purposes, root.n("activeCount"), root.n("purposeLimit", 1), ArchiveSummary(archive.n("count"), archive.a("recentTitles").map { it.stringValue() }))
 }
+/** One PUR-01 SELECT page: rows with UI style keys (unknown wire keys kept as is) and the next cursor. */
+internal class PurposeOptionPage(val options: List<PurposeOption>, val nextCursor: String?)
+internal fun parsePurposeOptionPage(body: String): ClientResult<PurposeOptionPage> = purposeReading(body) { root ->
+    if (root.s("projection") != "SELECT") throw InvalidPurpose()
+    PurposeOptionPage(root.a("purposes").map { raw ->
+        val o = raw as? JsonObject ?: throw InvalidPurpose()
+        PurposeOption(o.id("id"), o.s("name"), PurposeStyleKeys.colorFromWire(o.s("colorKey")), PurposeStyleKeys.iconFromWire(o.s("iconKey")), o.n("version", 1))
+    }, root.optional("nextCursor"))
+}
 internal fun purposeCreateBody(command: PurposeCommand): String = buildJsonObject {
     put("name", command.name)
     command.description?.let { put("description", it) }

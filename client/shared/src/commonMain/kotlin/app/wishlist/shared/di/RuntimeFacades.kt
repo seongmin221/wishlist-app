@@ -20,6 +20,7 @@ import app.wishlist.shared.repository.GetItemRepository
 import app.wishlist.shared.repository.HomeRepository
 import app.wishlist.shared.repository.LocalStore
 import app.wishlist.shared.repository.SnapshotCreateItemRepository
+import app.wishlist.shared.repository.SnapshotItemMutationRepository
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.time.Instant
 
@@ -210,18 +211,22 @@ internal class RoutedPurposeRepository(
     internal val create: PurposeRepository, internal val update: PurposeRepository,
 ) : PurposeRepository {
     override suspend fun summary() = summary.summary()
+    /** PUR-01 SELECT: the same API (and binding) as [summary]. */
+    override suspend fun options() = summary.options()
     override suspend fun detail(id: String) = detail.detail(id)
     override suspend fun create(command: PurposeCommand, idempotencyKey: String) = create.create(command, idempotencyKey)
     override suspend fun update(id: String, expectedVersion: Int, patch: PurposePatch) = update.update(id, expectedVersion, patch)
 }
 internal object UnavailablePurposeRepository : PurposeRepository {
     override suspend fun summary(): ClientResult<PurposeCatalog> = unavailable(API_UNAVAILABLE)
+    override suspend fun options(): ClientResult<List<PurposeOption>> = unavailable(API_UNAVAILABLE)
     override suspend fun detail(id: String): ClientResult<PurposeDetail> = unavailable(API_UNAVAILABLE)
     override suspend fun create(command: PurposeCommand, idempotencyKey: String): ClientResult<PurposeCreated> = unavailable(API_UNAVAILABLE)
     override suspend fun update(id: String, expectedVersion: Int, patch: PurposePatch): ClientResult<PurposeDetail> = unavailable(API_UNAVAILABLE)
 }
 internal class GatedPurposeRepository(private val ready: StateFlow<Boolean>, internal val delegate: PurposeRepository) : PurposeRepository {
     override suspend fun summary() = if (ready.value) delegate.summary() else unavailable(RUNTIME_NOT_READY)
+    override suspend fun options() = if (ready.value) delegate.options() else unavailable(RUNTIME_NOT_READY)
     override suspend fun detail(id: String) = if (ready.value) delegate.detail(id) else unavailable(RUNTIME_NOT_READY)
     override suspend fun create(command: PurposeCommand, idempotencyKey: String) = if (ready.value) delegate.create(command, idempotencyKey) else unavailable(RUNTIME_NOT_READY)
     override suspend fun update(id: String, expectedVersion: Int, patch: PurposePatch) = if (ready.value) delegate.update(id, expectedVersion, patch) else unavailable(RUNTIME_NOT_READY)
@@ -246,4 +251,73 @@ internal class GatedHomeRepository(private val ready: StateFlow<Boolean>, intern
         if (ready.value) delegate.group(group, cursor, limit) else unavailable(RUNTIME_NOT_READY)
     override suspend fun groupAround(group: HomeActionGroup, anchor: String, before: Int, after: Int) =
         if (ready.value) delegate.groupAround(group, anchor, before, after) else unavailable(RUNTIME_NOT_READY)
+}
+
+/** The UNAVAILABLE backend for ITEM-04~08. */
+internal object UnavailableItemMutationRepository : SnapshotItemMutationRepository {
+    override suspend fun edit(id: String, expectedVersion: Int, edit: ItemEdit): ClientResult<WishlistItem> = unavailable(API_UNAVAILABLE)
+    override suspend fun delete(id: String): ClientResult<Unit> = unavailable(API_UNAVAILABLE)
+    override suspend fun reanalyze(id: String, idempotencyKey: String): ClientResult<WishlistItem> = unavailable(API_UNAVAILABLE)
+    override suspend fun completeManually(id: String, expectedVersion: Int, completion: ManualCompletion): ClientResult<WishlistItem> =
+        unavailable(API_UNAVAILABLE)
+    override suspend fun decideReview(id: String, expectedVersion: Int, command: ReviewCommand): ClientResult<WishlistItem> =
+        unavailable(API_UNAVAILABLE)
+    override suspend fun edit(id: String, expectedVersion: Int, edit: ItemEdit, expected: SessionSnapshot): ClientResult<WishlistItem> =
+        unavailable(API_UNAVAILABLE)
+    override suspend fun delete(id: String, expected: SessionSnapshot): ClientResult<Unit> = unavailable(API_UNAVAILABLE)
+    override suspend fun reanalyze(id: String, idempotencyKey: String, expected: SessionSnapshot): ClientResult<WishlistItem> =
+        unavailable(API_UNAVAILABLE)
+    override suspend fun completeManually(
+        id: String, expectedVersion: Int, completion: ManualCompletion, expected: SessionSnapshot,
+    ): ClientResult<WishlistItem> = unavailable(API_UNAVAILABLE)
+    override suspend fun decideReview(id: String, expectedVersion: Int, command: ReviewCommand, expected: SessionSnapshot): ClientResult<WishlistItem> =
+        unavailable(API_UNAVAILABLE)
+}
+
+/** ITEM-04~08 may be bound to different backends; each command uses its own API's delegate. */
+internal class RoutedItemMutationRepository(
+    internal val edit: SnapshotItemMutationRepository,
+    internal val delete: SnapshotItemMutationRepository,
+    internal val reanalyze: SnapshotItemMutationRepository,
+    internal val complete: SnapshotItemMutationRepository,
+    internal val review: SnapshotItemMutationRepository,
+) : SnapshotItemMutationRepository {
+    override suspend fun edit(id: String, expectedVersion: Int, edit: ItemEdit) = this.edit.edit(id, expectedVersion, edit)
+    override suspend fun delete(id: String) = delete.delete(id)
+    override suspend fun reanalyze(id: String, idempotencyKey: String) = reanalyze.reanalyze(id, idempotencyKey)
+    override suspend fun completeManually(id: String, expectedVersion: Int, completion: ManualCompletion) =
+        complete.completeManually(id, expectedVersion, completion)
+    override suspend fun decideReview(id: String, expectedVersion: Int, command: ReviewCommand) = review.decideReview(id, expectedVersion, command)
+    override suspend fun edit(id: String, expectedVersion: Int, edit: ItemEdit, expected: SessionSnapshot) =
+        this.edit.edit(id, expectedVersion, edit, expected)
+    override suspend fun delete(id: String, expected: SessionSnapshot) = delete.delete(id, expected)
+    override suspend fun reanalyze(id: String, idempotencyKey: String, expected: SessionSnapshot) = reanalyze.reanalyze(id, idempotencyKey, expected)
+    override suspend fun completeManually(id: String, expectedVersion: Int, completion: ManualCompletion, expected: SessionSnapshot) =
+        complete.completeManually(id, expectedVersion, completion, expected)
+    override suspend fun decideReview(id: String, expectedVersion: Int, command: ReviewCommand, expected: SessionSnapshot) =
+        review.decideReview(id, expectedVersion, command, expected)
+}
+
+internal class GatedItemMutationRepository(
+    private val ready: StateFlow<Boolean>,
+    internal val delegate: SnapshotItemMutationRepository,
+) : SnapshotItemMutationRepository {
+    private inline fun <T> gated(block: () -> ClientResult<T>): ClientResult<T> = if (ready.value) block() else unavailable(RUNTIME_NOT_READY)
+
+    override suspend fun edit(id: String, expectedVersion: Int, edit: ItemEdit) = gated { delegate.edit(id, expectedVersion, edit) }
+    override suspend fun delete(id: String) = gated { delegate.delete(id) }
+    override suspend fun reanalyze(id: String, idempotencyKey: String) = gated { delegate.reanalyze(id, idempotencyKey) }
+    override suspend fun completeManually(id: String, expectedVersion: Int, completion: ManualCompletion) =
+        gated { delegate.completeManually(id, expectedVersion, completion) }
+    override suspend fun decideReview(id: String, expectedVersion: Int, command: ReviewCommand) =
+        gated { delegate.decideReview(id, expectedVersion, command) }
+    override suspend fun edit(id: String, expectedVersion: Int, edit: ItemEdit, expected: SessionSnapshot) =
+        gated { delegate.edit(id, expectedVersion, edit, expected) }
+    override suspend fun delete(id: String, expected: SessionSnapshot) = gated { delegate.delete(id, expected) }
+    override suspend fun reanalyze(id: String, idempotencyKey: String, expected: SessionSnapshot) =
+        gated { delegate.reanalyze(id, idempotencyKey, expected) }
+    override suspend fun completeManually(id: String, expectedVersion: Int, completion: ManualCompletion, expected: SessionSnapshot) =
+        gated { delegate.completeManually(id, expectedVersion, completion, expected) }
+    override suspend fun decideReview(id: String, expectedVersion: Int, command: ReviewCommand, expected: SessionSnapshot) =
+        gated { delegate.decideReview(id, expectedVersion, command, expected) }
 }

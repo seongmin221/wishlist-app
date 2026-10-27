@@ -20,6 +20,8 @@ data class WishlistItem(
     val manualCompletionAt: Instant? = null,
     val allowedActions: Set<ItemAction> = emptySet(),
     val clientCreatedAt: Instant? = null,
+    /** Single-item responses only (ITEM-03, ITEM-04/06/07/08); null on list/home cards and cached rows. */
+    val deletionImpact: DeletionImpact? = null,
 ) {
     init { require(version > 0) { "Item version must be positive" } }
 
@@ -42,8 +44,13 @@ data class ProductSnapshot(
     val metadataCheckedAt: Instant? = null,
     val nameSource: ValueSource? = null,
     val imageSource: ValueSource? = null,
+    /** The user photo's media ID (B6); its signed [imageUrl] changes between responses. */
+    val imageMediaId: String? = null,
 ) {
     val metadataCheckedAtIso: String? get() = metadataCheckedAt?.toString()
+
+    /** Stable image cache key: `media:{imageMediaId}` for a user photo, else the [imageUrl]. */
+    val imageKey: String? get() = imageMediaId?.let { "media:$it" } ?: imageUrl
 }
 
 data class ItemCategory(

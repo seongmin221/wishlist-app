@@ -81,6 +81,66 @@ class SharedModulesTest {
         mixed.close()
     }
 
+    private val mutationApis = listOf(ApiId.ITEM_04, ApiId.ITEM_05, ApiId.ITEM_06, ApiId.ITEM_07, ApiId.ITEM_08)
+
+    @Test fun itemMutationApisHaveExplicitImplementedBackendsRoutedOneByOne() {
+        assertTrue(FAKE_IMPLEMENTED_APIS.containsAll(mutationApis))
+        assertTrue(REMOTE_IMPLEMENTED_APIS.containsAll(mutationApis))
+        // MEDIA-01/02 have no implementation yet (C8 Task 2).
+        assertFalse(ApiId.MEDIA_01 in FAKE_IMPLEMENTED_APIS || ApiId.MEDIA_02 in REMOTE_IMPLEMENTED_APIS)
+        mutationApis.forEach { api ->
+            assertFailsWith<IllegalArgumentException> { createRuntime(RepositoryBindings(RELEASE, allBackends(Backend.UNAVAILABLE) + (api to Backend.FAKE))) }
+        }
+        val debug = createRuntime(debugBindings(*mutationApis.map { it to Backend.FAKE }.toTypedArray()))
+        assertEquals(mutationApis.map { Backend.FAKE }, mutationApis.map { debug.resolvedBackend(it) })
+        val facade = assertIs<GatedItemMutationRepository>(debug.itemMutationRepository())
+        val cached = assertIs<app.wishlist.shared.data.local.CachedItemMutationRepository>(facade.delegate)
+        assertIs<RoutedItemMutationRepository>(cached.delegate)
+        debug.close()
+        val mixed = createRuntime(debugBindings(ApiId.ITEM_04 to Backend.REMOTE, ApiId.ITEM_06 to Backend.FAKE), RemoteConfig(TEST_BASE_URL, FakeTokenSource()))
+        assertEquals(listOf(Backend.REMOTE, Backend.UNAVAILABLE, Backend.FAKE, Backend.UNAVAILABLE, Backend.UNAVAILABLE),
+            mutationApis.map { mixed.resolvedBackend(it) })
+        mixed.close()
+    }
+
+    @Test fun runtime_item_mutations_update_cache_publish_changes_and_gate() = runTest {
+        val runtime = createRuntime(debugBindings(*mutationApis.map { it to Backend.FAKE }.toTypedArray()),
+            dispatcher = StandardTestDispatcher(testScheduler))
+        val mutations = runtime.itemMutationRepository()
+        val anyId = remoteItemId
+        suspend fun expectClosed() {
+            assertEquals(RUNTIME_NOT_READY, mutations.edit(anyId, 1, app.wishlist.shared.model.ItemEdit(brand = app.wishlist.shared.model.Change.Clear)).error().code)
+            assertEquals(RUNTIME_NOT_READY, mutations.delete(anyId).error().code)
+            assertEquals(RUNTIME_NOT_READY, mutations.reanalyze(anyId, anyId).error().code)
+            assertEquals(RUNTIME_NOT_READY, mutations.completeManually(anyId, 1, app.wishlist.shared.model.ManualCompletion("a", "C026")).error().code)
+            assertEquals(RUNTIME_NOT_READY, mutations.decideReview(anyId, 1,
+                app.wishlist.shared.model.ReviewCommand(app.wishlist.shared.model.ReviewDecision.CONFIRM)).error().code)
+        }
+        expectClosed()
+        runtime.startDebugSession(); advanceUntilIdle()
+        runtime.auth().signIn(AuthProvider.GOOGLE).successValue(); advanceUntilIdle()
+        val events = mutableListOf<app.wishlist.shared.core.ItemChange>()
+        backgroundScope.launch(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)) { runtime.itemChanges().events.collect { events += it } }
+        val snapshot = runtime.session.state.value
+        val seeded = runtime.catalogRepository().items(null, null).successValue().first()
+        val edited = mutations.edit(seeded.id, seeded.version, app.wishlist.shared.model.ItemEdit(name = app.wishlist.shared.model.Change.Set("새 이름")))
+            .successValue()
+        assertEquals(seeded.version + 1, edited.version)
+        assertEquals("새 이름", runtime.localStore().cachedItem(snapshot, seeded.id).successValue()?.product?.name)
+        mutations.delete(seeded.id).successValue()
+        assertNull(runtime.localStore().cachedItem(snapshot, seeded.id).successValue())
+        assertEquals(listOf(app.wishlist.shared.core.ItemChange.Updated(snapshot, edited), app.wishlist.shared.core.ItemChange.Deleted(snapshot, seeded.id)), events)
+        runtime.close(); expectClosed()
+    }
+
+    @Test fun release_item_mutations_are_unavailable() = runTest {
+        val runtime = createRuntime(RepositoryBindings(RELEASE, allBackends(Backend.UNAVAILABLE)))
+        (runtime.session as MutableAuthSession).changeAccount("release-user")
+        assertEquals(API_UNAVAILABLE, runtime.itemMutationRepository().delete(remoteItemId).error().code)
+        assertEquals(API_UNAVAILABLE, runtime.purposeRepository().options().error().code)
+        runtime.close()
+    }
+
     @Test fun runtime_home_repository_reads_the_seeded_fake_and_gates_before_start_and_after_close() = runTest {
         val runtime = createRuntime(debugBindings(ApiId.HOME_01 to Backend.FAKE, ApiId.HOME_02 to Backend.FAKE, ApiId.PUR_01 to Backend.FAKE),
             dispatcher = StandardTestDispatcher(testScheduler))
@@ -331,7 +391,10 @@ class SharedModulesTest {
         val seeded = runtime.catalogRepository().items(null, null).successValue().first()
         val snapshot = runtime.session.state.value
         assertNull(runtime.localStore().cachedItem(snapshot, seeded.id).successValue())
-        assertEquals(seeded, runtime.getItemRepository().get(seeded.id).successValue())
+        // ITEM-03 is a single-item response: the list card plus its deletion impact.
+        val single = runtime.getItemRepository().get(seeded.id).successValue()
+        assertEquals(seeded, single.copy(deletionImpact = null))
+        assertNotNull(single.deletionImpact)
         assertEquals(seeded.version, runtime.localStore().cachedItem(snapshot, seeded.id).successValue()?.version)
         runtime.close()
     }
@@ -401,7 +464,8 @@ class SharedModulesTest {
         val seeded = runtime.catalogRepository().items(null, null).successValue().first()
         presenter.load(seeded.id)
         advanceUntilIdle()
-        assertEquals(ItemDetailState(item = seeded, loading = false, error = null), presenter.state.value)
+        assertEquals(ItemDetailState(item = seeded, loading = false, error = null),
+            presenter.state.value.let { it.copy(item = it.item?.copy(deletionImpact = null)) })
         // Cache sync stays with the Get facade's decorator.
         val snapshot = runtime.session.state.value
         assertEquals(seeded.version, runtime.localStore().cachedItem(snapshot, seeded.id).successValue()?.version)
