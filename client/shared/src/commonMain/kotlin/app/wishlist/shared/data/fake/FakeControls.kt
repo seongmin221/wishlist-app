@@ -52,6 +52,7 @@ internal class FakeControls(private val store: FakeStore) {
         }
         return ClientResult.Success(count)
     }
+    suspend fun makeReanalyzable(id: String) = store.makeReanalyzable(id)
     fun delayNext(apiId: ApiId, millis: Long) = store.delayNext(apiId, millis)
     suspend fun edit(id: String, expectedVersion: Int, edit: ItemEdit) = store.editItem(id, expectedVersion, edit, control = true)
     suspend fun manualComplete(id: String, expectedVersion: Int, name: String, categoryId: String) =

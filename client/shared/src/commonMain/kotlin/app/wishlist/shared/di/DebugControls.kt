@@ -122,10 +122,22 @@ class DebugControls internal constructor(
         }
     }
 
-    /** C8: the next Fake [api] call (ITEM-04~08 only) fails with [kind]/[code] (save failure, offline, 409 paths). */
+    /**
+     * C8: the next Fake [api] call (ITEM-04~08, MEDIA-01 or MEDIA-02 only) fails with [kind]/[code]
+     * (save failure, offline, 409 paths, photo upload failure). Consumed by that one call.
+     */
     fun failNextItemMutation(api: ApiId, kind: ErrorKind, code: String? = null) {
-        require(api in ITEM_MUTATIONS) { "Only ITEM-04~08 can be failed here" }
+        require(api in FAILABLE) { "Only ITEM-04~08 and MEDIA-01/02 can be failed here" }
         fake.failNext(api, ClientError(kind, code))
+    }
+
+    /**
+     * C8: sets the Fake item's analysis to FAILED_RETRYABLE (other fields kept, policy recomputed,
+     * version + 1) so REANALYZE is allowed and ITEM-06 can run. Pending injections stay. A deleted or
+     * unknown item fails; an item with a manual completion stays non-reanalyzable.
+     */
+    suspend fun makeReanalyzable(itemId: String): ClientResult<Unit> = withContext(io) {
+        app.wishlist.shared.data.fake.FakeControls(fake).makeReanalyzable(itemId)
     }
 
     /**
@@ -136,6 +148,6 @@ class DebugControls internal constructor(
 
     private companion object {
         val READY_WAIT = 30.seconds
-        val ITEM_MUTATIONS = setOf(ApiId.ITEM_04, ApiId.ITEM_05, ApiId.ITEM_06, ApiId.ITEM_07, ApiId.ITEM_08)
+        val FAILABLE = setOf(ApiId.ITEM_04, ApiId.ITEM_05, ApiId.ITEM_06, ApiId.ITEM_07, ApiId.ITEM_08, ApiId.MEDIA_01, ApiId.MEDIA_02)
     }
 }

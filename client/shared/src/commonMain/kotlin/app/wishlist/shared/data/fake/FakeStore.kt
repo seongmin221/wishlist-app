@@ -219,6 +219,20 @@ internal class FakeStore(private val session: AuthSession, private val clock: Cl
         })
     }
 
+    /**
+     * DEBUG control: an ACTIVE item's analysis becomes FAILED_RETRYABLE (other fields kept, policy
+     * recomputed, version + 1) so ITEM-06 can run on it. A running analysis is superseded (generation
+     * + 1). Bypasses injections like the other controls. A DELETED item is NOT_FOUND; a manual
+     * completion is kept, so REANALYZE stays disallowed for such an item.
+     */
+    suspend fun makeReanalyzable(id: String): ClientResult<Unit> = request(null) { owner ->
+        val entry = owner.entry(id) ?: return@request missing(id)
+        if (entry.item.lifecycleStatus != LifecycleStatus.ACTIVE) return@request notFound()
+        entry.analysisGeneration += 1
+        entry.item = next(entry.item.copy(analysis = ItemAnalysis(AnalysisStatus.FAILED_RETRYABLE)))
+        ClientResult.Success(Unit)
+    }
+
     private fun applyAnalysis(owner: OwnerStore, id: String, analysisGeneration: Int, result: AnalysisOutcome): ClientResult<Unit> {
         val entry = owner.entry(id) ?: return missing(id)
         val item = entry.item

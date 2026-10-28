@@ -153,6 +153,42 @@ class RuntimeDebugControlsTest {
         runtime.close()
     }
 
+    @Test fun failedMedia01SurfacesThroughTheGatedMediaRepositoryOnce() = runTest {
+        val runtime = createRuntime(debugBindings(ApiId.MEDIA_01 to Backend.FAKE, ApiId.MEDIA_02 to Backend.FAKE),
+            dispatcher = StandardTestDispatcher(testScheduler))
+        runtime.startDebugSession(); advanceUntilIdle()
+        runtime.auth().signIn(AuthProvider.GOOGLE).successValue(); advanceUntilIdle()
+        val controls = assertNotNull(runtime.debugControls())
+        val spec = app.wishlist.shared.model.MediaUploadSpec("image/jpeg", 1_000, 8, 6)
+        val snapshot = runtime.session.state.value
+        controls.failNextItemMutation(ApiId.MEDIA_01, ErrorKind.NETWORK)
+        assertEquals(ErrorKind.NETWORK, runtime.gatedMedia().createUploadIntent(spec, Uuid.random().toString(), snapshot).error().kind)
+        runtime.gatedMedia().createUploadIntent(spec, Uuid.random().toString(), snapshot).successValue()
+        assertEquals(true, runCatching { controls.failNextItemMutation(ApiId.ITEM_01, ErrorKind.NETWORK) }.isFailure)
+        runtime.close()
+    }
+
+    @Test fun makeReanalyzableAllowsReanalyzeAndItem06Succeeds() = runTest {
+        val apis = listOf(ApiId.ITEM_04, ApiId.ITEM_05, ApiId.ITEM_06, ApiId.ITEM_07, ApiId.ITEM_08)
+        val runtime = createRuntime(debugBindings(*apis.map { it to Backend.FAKE }.toTypedArray()), dispatcher = StandardTestDispatcher(testScheduler))
+        runtime.startDebugSession(); advanceUntilIdle()
+        runtime.auth().signIn(AuthProvider.GOOGLE).successValue(); advanceUntilIdle()
+        val controls = assertNotNull(runtime.debugControls())
+        val seeded = runtime.catalogRepository().items(null, null).successValue().first { it.manualCompletionAt == null }
+        controls.failNextItemMutation(ApiId.ITEM_06, ErrorKind.NETWORK)
+        controls.makeReanalyzable(seeded.id).successValue()
+        val item = runtime.catalogRepository().items(null, null).successValue().first { it.id == seeded.id }
+        assertEquals(app.wishlist.shared.model.AnalysisStatus.FAILED_RETRYABLE, item.analysis.status)
+        assertEquals(seeded.version + 1, item.version)
+        assertTrue(app.wishlist.shared.model.ItemAction.REANALYZE in item.allowedActions)
+        // The pending injection was not consumed by the control: it fails the app's first call only.
+        val key = Uuid.random().toString()
+        assertEquals(ErrorKind.NETWORK, runtime.itemMutationRepository().reanalyze(seeded.id, key).error().kind)
+        assertEquals(app.wishlist.shared.model.AnalysisStatus.PROCESSING,
+            runtime.itemMutationRepository().reanalyze(seeded.id, key).successValue().analysis.status)
+        runtime.close()
+    }
+
     @Test fun fakeMediaBytesAnswersTheDisplayUrlOfAnUploadedPhoto() = runTest {
         val runtime = createRuntime(debugBindings(ApiId.MEDIA_01 to Backend.FAKE, ApiId.MEDIA_02 to Backend.FAKE),
             dispatcher = StandardTestDispatcher(testScheduler))
