@@ -271,12 +271,15 @@ private struct ReanalyzeButton: View {
 
     var body: some View {
         let busy = owner.state.reanalyzing
+        // Not while a picked photo is still on its way (final review I-1; the view has no draft, so normally never).
+        let waits = EditText.photoOnItsWay(owner.state.draft?.photo, pickBusy: owner.photoBusy)
         SmallPill(text: String(localized: "edit.reanalyze"), primary: false, busy: busy) {
             WLIcon(.reload, size: 16, color: c.text)
         } action: {
             owner.presenter.reanalyze()
         }
-        .disabled(busy)
+        .disabled(busy || waits)
+        .opacity(waits ? wlDisabledOpacity : 1)
         .accessibilityLabel(String(localized: busy ? "edit.reanalyzing" : "edit.reanalyze"))
     }
 }

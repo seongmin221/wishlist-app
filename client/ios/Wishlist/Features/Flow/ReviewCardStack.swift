@@ -224,7 +224,7 @@ private struct LeavingCard: View {
 
 /// The front card face (board article): photo 1:1 r20 (inset 32), name 18/700 one line, price 20/700,
 /// category and purpose rows with `변경` (C8: the card draft over the item; purpose cleared = 목적 미지정),
-/// and the AI line (the duplicate line is C10). Without actions (the leaving card) `변경` is inert.
+/// and the AI line without the fields the draft changed (the duplicate line is C10). Without actions (the leaving card) `변경` is inert.
 struct ReviewCard: View {
     let card: HomeFlowCard
     var onChangeCategory: (() -> Void)?
@@ -271,7 +271,7 @@ struct ReviewCard: View {
                 }
             }
             HStack {
-                if let key = HomeTodoText.aiLineKey(category: item.category.source, purpose: item.purpose.source) {
+                if let key = FlowSaveText.aiLineKey(card) {
                     WLText(String(localized: String.LocalizationValue(key)), WLTextStyle.body.resized(13, lineHeight: 13 * 1.4), color: c.textSecondary)
                         .padding(.horizontal, WishlistTokens.Space.s4)
                 }

@@ -86,13 +86,19 @@ internal fun HomeFlowScreen(route: HomeFlowRoute) {
         if (resumes++ > 0 && runtime.ready.value) presenter.foreground()
         onPauseOrDispose { }
     }
-    // Category sheet (C5) and purpose sheet (C8): review `변경` edits the card draft, 정보 보완 the fill draft.
+    // Category sheet (C5) and purpose sheet (C8): review `변경` edits the card draft, 정보 보완 the fill draft — only
+    // while the card the sheet was opened for is still in front (final review I-2).
     val review = route.group == HomeActionGroup.CLASSIFICATION_REVIEW
-    val sheets = rememberPickerSheets(
+    val gate = owner.sheetCard
+    val front = { presenter.state.value.current?.item?.id }
+    val pickers = rememberPickerSheets(
         "flow",
-        onCategory = { id, name -> if (review) presenter.changeCategory(id, name) else presenter.setFillCategory(id, name) },
-        onPurpose = presenter::changePurpose,
+        onCategory = { id, name ->
+            gate.deliver(front()) { if (review) presenter.changeCategory(id, name) else presenter.setFillCategory(id, name) }
+        },
+        onPurpose = { purpose -> gate.deliver(front()) { presenter.changePurpose(purpose) } },
     )
+    val sheets = remember(pickers, gate) { FlowSheets(pickers, gate) }
     // Notices share the detail's brief line; consumed once shown. A CHANGED_ELSEWHERE re-seeds the fill name field.
     var noticeSeq by remember(owner) { mutableIntStateOf(0) }
     var noticeText by remember(owner) { mutableStateOf("") }
@@ -113,6 +119,14 @@ internal fun HomeFlowScreen(route: HomeFlowRoute) {
         noticeText = unreadable
         noticeSeq++
         owner.consumeUnreadable()
+    }
+    // A pick the Presenter did not take (final review I-1): said, never silently lost.
+    val dropped = stringResource(R.string.edit_notice_photo_failed)
+    LaunchedEffect(pick.dropped) {
+        if (pick.dropped == 0) return@LaunchedEffect
+        noticeText = dropped
+        noticeSeq++
+        owner.consumeDropped()
     }
     val notice = rememberBriefNotice(noticeSeq.takeIf { it > 0 }, noticeText)
     val c = LocalWLColors.current

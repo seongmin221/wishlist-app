@@ -67,7 +67,9 @@ internal fun rememberItemEditHost(owner: ItemDetailPresenterOwner, state: ItemDe
     // Photo: Android Photo Picker (images only) → re-encode off the main thread → pickPhoto. The pick waits (저장 and
     // 사진 변경 locked) until the draft shows its new token.
     val draftToken = (state.draft?.photo as? PhotoDraft.Picked)?.token
-    LaunchedEffect(draftToken, pick.waiting) { owner.observeDraftPhoto(draftToken) }
+    LaunchedEffect(draftToken, pick.waiting, pick.encoding, state.saving, state.reanalyzing) {
+        owner.observeDraftPhoto(draftToken, state.saving, state.reanalyzing)
+    }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) owner.pickPhoto(context.contentResolver, uri, (latestState.draft?.photo as? PhotoDraft.Picked)?.token)
     }
@@ -107,7 +109,7 @@ internal fun rememberItemEditHost(owner: ItemDetailPresenterOwner, state: ItemDe
         }
     }
 
-    // Brief notices: the presenter's, and a pick that did not read as an image.
+    // Brief notices: the presenter's, a pick that did not read as an image, and a pick that was not taken.
     var noticeSeq by remember { mutableIntStateOf(0) }
     var noticeText by remember { mutableStateOf<String?>(null) }
     var reseedKey by remember { mutableIntStateOf(0) }
@@ -126,6 +128,14 @@ internal fun rememberItemEditHost(owner: ItemDetailPresenterOwner, state: ItemDe
         noticeText = unreadable
         noticeSeq++
         owner.consumeUnreadable()
+    }
+    // A pick the Presenter did not take (final review I-1): said, never silently lost.
+    val dropped = stringResource(R.string.edit_notice_photo_failed)
+    LaunchedEffect(pick.dropped) {
+        if (pick.dropped == 0) return@LaunchedEffect
+        noticeText = dropped
+        noticeSeq++
+        owner.consumeDropped()
     }
 
     // A new draft (null → draft) is a new edit session.

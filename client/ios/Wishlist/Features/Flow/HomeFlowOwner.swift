@@ -99,7 +99,7 @@ final class HomeFlowOwner: CategoryStateOwner<HomeFlowState> {
     private(set) var pick = PhotoPickTracker()
     /// The picked photo's local preview while the fill draft holds that pick.
     private(set) var pickedPreview: UIImage?
-    /// Bumped when a pick was dropped (a save ran without it); the screen says so.
+    /// Bumped when a pick was dropped (the Presenter was saving or sent the card to analysis); the screen says so.
     private(set) var photoDropNotices = 0
     @ObservationIgnored private var previewBeforePick: UIImage?
     /// The card a pending pick belongs to: another card in front ends it.
@@ -107,13 +107,23 @@ final class HomeFlowOwner: CategoryStateOwner<HomeFlowState> {
 
     var photoBusy: Bool { pick.busy }
 
-    /// The picked file bytes → upload JPEG (off the main thread) → preview + `pickFillPhoto`, for the card that
-    /// was in front when the pick began. False when the bytes are not an image.
-    func pickFillPhoto(data: Data) async -> Bool {
-        guard let card = state.current?.item.id, state.fill != nil, !state.saving else { return true }
+    /// A photo was chosen for the card in front: the pick starts now, before its file loads (an iCloud photo may
+    /// take a while), so 저장하고 다음 and 다시 분석하기 wait from the choice (final review I-1). Nil: no pick now.
+    func beginFillPick() -> Int? {
+        guard let card = state.current?.item.id, state.fill != nil, !state.saving, !state.reanalyzing else { return nil }
         previewBeforePick = pickedPreview
         pickCardID = card
-        let id = pick.begin(currentToken: (state.fill?.photo as? PhotoDraftPicked)?.token)
+        return pick.begin(currentToken: (state.fill?.photo as? PhotoDraftPicked)?.token)
+    }
+
+    /// The chosen file's bytes (nil: it could not be loaded) → upload JPEG (off the main thread) → preview +
+    /// `pickFillPhoto`, for pick `id`. False when the file is not an image.
+    func pickFillPhoto(data: Data?, id: Int) async -> Bool {
+        guard pick.pending?.id == id else { return true }
+        guard let data else {
+            dropPick(id)
+            return false
+        }
         let encoded = await Task.detached(priority: .userInitiated) { () -> (Data, UIImage?)? in
             guard let jpeg = JpegEncoder.encode(data) else { return nil }
             return (jpeg, UIImage(data: jpeg)?.preparingForDisplay())
@@ -122,13 +132,27 @@ final class HomeFlowOwner: CategoryStateOwner<HomeFlowState> {
             dropPick(id)
             return false
         }
-        guard state.current?.item.id == card, state.fill != nil, !state.saving, pick.sent(id) else {
+        // Replaced by a newer pick, or its card left (saved, skipped, rebuilt): it ended with that card.
+        guard pick.pending?.id == id, state.current?.item.id == pickCardID, state.fill != nil else {
             dropPick(id)
             return true
         }
+        // The Presenter refuses a pick while it saves or sends the card to analysis: say so instead of losing it.
+        guard !state.saving, !state.reanalyzing else {
+            dropPick(id)
+            photoDropNotices += 1
+            return true
+        }
+        _ = pick.sent(id)
         pickedPreview = encoded.1
         presenter.pickFillPhoto(photo: PhotoBytesIosKt.photoBytes(data: encoded.0))
         return true
+    }
+
+    /// A pick from bytes already at hand (tests, DEBUG screens).
+    func pickFillPhoto(data: Data) async -> Bool {
+        guard let id = beginFillPick() else { return true }
+        return await pickFillPhoto(data: data, id: id)
     }
 
     private func dropPick(_ id: Int) {
@@ -141,7 +165,7 @@ final class HomeFlowOwner: CategoryStateOwner<HomeFlowState> {
         let token = (state.fill?.photo as? PhotoDraftPicked)?.token
         // Another card in front (saved, skipped, a foreground rebuild) ends the pick of the previous one.
         let sameCard = state.current?.item.id == pickCardID
-        switch pick.observe(editing: state.fill != nil && sameCard, token: token, saving: state.saving) {
+        switch pick.observe(editing: state.fill != nil && sameCard, token: token, saving: state.saving, reanalyzing: state.reanalyzing) {
         case .dropped:
             pickedPreview = previewBeforePick
             photoDropNotices += 1

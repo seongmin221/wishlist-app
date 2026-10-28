@@ -205,12 +205,14 @@ enum C8DebugScreens {
     /// NETWORK → the card comes back with a notice) · `flow-review-saving` (decisions delayed → "마지막 결정을
     /// 저장하고 있어요") · `flow-review-done` (확정 2 · 보류 1) · `flow-fill` · `flow-fill-input` (name, category,
     /// a real photo upload) · `flow-fill-error` (save without a category) · `flow-fill-reanalyze` (REANALYZE
-    /// allowed) · `flow-fill-done` (save, skip, 다시 분석 → summary).
+    /// allowed) · `flow-fill-done` (save, skip, 다시 분석 → summary) · `flow-fill-pick-wait` (final review I-1: a photo
+    /// chosen and still loading for 8 s on a REANALYZE card, then it arrives) · `flow-review-ai` (M2: 변경 of the
+    /// category drops it from the AI line).
     @MainActor
     private static func flow(_ screen: String, runtime: SharedRuntime, navigator: WLNavigator, owners: WLEntryOwners, overlay: OverlayHostState) async {
         let review = screen.hasPrefix("flow-review")
         let controls = runtime.debugControls()
-        if screen == "flow-fill-reanalyze" || screen == "flow-fill-done" {
+        if screen == "flow-fill-reanalyze" || screen == "flow-fill-done" || screen == "flow-fill-pick-wait" {
             // The first fill card becomes FAILED_RETRYABLE, so 다시 분석하기 shows on it.
             if let first = await groupItems(runtime, .informationCompletion).first {
                 _ = try? await controls?.makeReanalyzable(itemId: first.id)
@@ -243,6 +245,18 @@ enum C8DebugScreens {
             if let purpose = items.map(\.purpose).first(where: { $0.id != nil }), let id = purpose.id {
                 owner.changePurpose(PurposeRef(id: id, name: purpose.name, colorKey: purpose.colorKey?.lowercased(), iconKey: purpose.iconKey?.lowercased()))
             }
+        case "flow-review-ai":
+            let result = try? await runtime.catalogRepository().items(categoryId: nil, purposeId: nil)
+            let items = (result as? ClientResultSuccess<NSArray>)?.value as? [WishlistItem] ?? []
+            let shown = owner.state.current.flatMap { FlowSaveText.category($0)?.id }
+            if let category = items.map(\.category).first(where: { $0.id != nil && $0.id != shown }), let id = category.id {
+                owner.changeCategory(id: id, name: category.name)
+            }
+        case "flow-fill-pick-wait":
+            // The photo was chosen; its file is still loading (an iCloud download): 저장하고 다음 and 다시 분석하기 wait.
+            guard let id = owner.beginFillPick() else { break }
+            try? await Task.sleep(for: .seconds(8))
+            _ = await owner.pickFillPhoto(data: sample().jpegData(compressionQuality: 0.9), id: id)
         case "flow-review-category":
             if let card = owner.state.current {
                 showCategoryPicker(overlay: overlay, owners: owners, selectedId: FlowSaveText.category(card)?.id) { owner.changeCategory(id: $0.id, name: $0.name) }

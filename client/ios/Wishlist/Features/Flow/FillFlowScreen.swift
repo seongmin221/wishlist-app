@@ -56,10 +56,11 @@ struct FillFlowScreen: View {
         .onChange(of: selection) { _, item in
             guard let item else { return }
             selection = nil
+            // The pick (and the wait) starts at the choice, before the file loads (final review I-1).
+            guard let id = owner.beginFillPick() else { return }
             Task { @MainActor in
                 let data = try? await item.loadTransferable(type: Data.self)
-                let readable = if let data { await owner.pickFillPhoto(data: data) } else { false }
-                if !readable { show(DetailLine("edit.photo.unreadable")) }
+                if !(await owner.pickFillPhoto(data: data, id: id)) { show(DetailLine("edit.photo.unreadable")) }
             }
         }
         .onChange(of: state.notice, initial: true) { _, kind in
@@ -166,6 +167,7 @@ private struct FillCardContent: View {
         let item = card.item
         let draft = state.fill
         let locked = state.saving || state.reanalyzing
+        let photoOnItsWay = EditText.photoOnItsWay(draft?.photo, pickBusy: owner.photoBusy)
         ScrollView {
             VStack(alignment: .leading, spacing: WishlistTokens.Space.s20) {
                 reason
@@ -180,8 +182,9 @@ private struct FillCardContent: View {
                         .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
-                    .disabled(locked || owner.photoBusy)
-                    .opacity(state.saving || owner.photoBusy ? wlDisabledOpacity : 1)
+                    // Waits while a picked photo is on its way (final review I-1).
+                    .disabled(locked || photoOnItsWay)
+                    .opacity(state.saving || photoOnItsWay ? wlDisabledOpacity : 1)
                     .accessibilityLabel(String(localized: state.reanalyzing ? "edit.reanalyzing" : "flow.fill.reanalyze"))
                     HStack(spacing: 10) {
                         Rectangle().fill(c.line).frame(height: 1)

@@ -27,7 +27,7 @@ final class ItemDetailPresenterOwner {
     var pick = PhotoPickTracker()
     /// The preview before the pending pick, put back if that pick never lands.
     @ObservationIgnored var previewBeforePick: UIImage?
-    /// Bumped when a pick was dropped (encoding failed, or a save ran without it); the screen says so.
+    /// Bumped when a pick was dropped (a save ran or started without it); the screen says so.
     private(set) var photoDropNotices = 0
     /// C8: a local pick is still on its way to the draft.
     var photoBusy: Bool { pick.busy }
@@ -121,6 +121,9 @@ final class ItemDetailPresenterOwner {
         return true
     }
 
+    /// A chosen photo did not go with the edit (a save started first): the screen says so.
+    func noteDroppedPick() { photoDropNotices += 1 }
+
     /// Idempotent: stops collecting and closes the Presenter; later intents are ignored.
     func close() {
         collection?.cancel()
@@ -140,7 +143,7 @@ final class ItemDetailPresenterOwner {
         loading = state.loading
         self.state = state
         let token = (state.draft?.photo as? PhotoDraftPicked)?.token
-        switch pick.observe(editing: state.draft != nil, token: token, saving: state.saving) {
+        switch pick.observe(editing: state.draft != nil, token: token, saving: state.saving, reanalyzing: state.reanalyzing) {
         case .dropped:
             pickedPreview = previewBeforePick
             photoDropNotices += 1

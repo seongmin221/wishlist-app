@@ -75,9 +75,9 @@ import app.wishlist.android.feature.edit.FieldErrorLine
 import app.wishlist.android.feature.edit.PhotoPick
 import app.wishlist.android.feature.edit.PhotoSlotShow
 import app.wishlist.android.feature.edit.PhotoUploadShow
-import app.wishlist.android.feature.edit.PickerSheets
 import app.wishlist.android.feature.edit.PreviewImage
 import app.wishlist.android.feature.edit.limitDraftText
+import app.wishlist.android.feature.edit.photoOnItsWay
 import app.wishlist.android.feature.edit.photoSlotShow
 import app.wishlist.android.feature.edit.photoUploadShow
 import app.wishlist.android.feature.edit.rememberDraftText
@@ -117,7 +117,7 @@ internal fun FillFlowScreen(
     state: HomeFlowState,
     presenter: HomeFlowPresenter,
     owner: HomeFlowOwner,
-    sheets: PickerSheets,
+    sheets: FlowSheets,
     reseedKey: Int,
 ) {
     val done = state.phase == HomeFlowPhase.DONE
@@ -155,7 +155,10 @@ internal fun FillFlowScreen(
     val pickImage = { launcher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
     // The encode is part of the upload (review 5b I1): `저장하고 다음` and the photo controls wait until the draft shows the pick.
     val fillToken = (state.fill?.photo as? PhotoDraft.Picked)?.token
-    LaunchedEffect(fillToken, pick.waiting) { owner.observeDraftPhoto(fillToken) }
+    // A sent pick the Presenter did not take (다시 분석 started, or a save ended without it) ends with a notice (final review I-1).
+    LaunchedEffect(fillToken, pick.waiting, pick.encoding, state.saving, state.reanalyzing) {
+        owner.observeDraftPhoto(fillToken, state.saving, state.reanalyzing)
+    }
     val previews = remember { PreviewFollow() }
     LaunchedEffect(current?.item?.id, state.fill?.photo) {
         if (previews.shouldForget(current?.item?.id, state.fill?.photo)) owner.forgetPhoto()
@@ -187,13 +190,15 @@ internal fun FillFlowScreen(
                         enabled = live && !busy,
                         reanalyzing = live && state.reanalyzing,
                         canReanalyze = live && HomeFlowText.canReanalyze(state.current),
+                        // 다시 분석하기 waits while a picked photo is on its way (final review I-1).
+                        reanalyzeWaits = live && photoOnItsWay(state.fill?.photo, pick.waiting),
                         pick = if (live) pick else last?.pick ?: PhotoPick(),
                         reseedKey = reseedKey,
                         onPickPhoto = pickImage,
                         onRetryPhoto = presenter::retryFillPhoto,
                         onRevertPhoto = presenter::revertFillPhoto,
                         onName = presenter::setFillName,
-                        onCategory = { sheets.openCategory(state.fill?.category?.id) },
+                        onCategory = { sheets.openCategory(shown.item.id, state.fill?.category?.id) },
                         onReanalyze = {
                             hideKeyboard()
                             presenter.reanalyze()
@@ -296,6 +301,7 @@ private fun FillContent(
     enabled: Boolean,
     reanalyzing: Boolean,
     canReanalyze: Boolean,
+    reanalyzeWaits: Boolean,
     pick: PhotoPick,
     reseedKey: Int,
     onPickPhoto: () -> Unit,
@@ -313,7 +319,7 @@ private fun FillContent(
         ReasonCard(item)
         if (canReanalyze) {
             FlowButton(stringResource(R.string.flow_fill_reanalyze), primary = false, onClick = onReanalyze, modifier = Modifier.fillMaxWidth(),
-                leadingIcon = WLLineIcon.Reload, enabled = enabled, loading = reanalyzing, height = 52.dp)
+                leadingIcon = WLLineIcon.Reload, enabled = enabled && !reanalyzeWaits, loading = reanalyzing, height = 52.dp)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.weight(1f).height(1.dp).background(c.line))
                 WLText(stringResource(R.string.flow_fill_or_manual), FieldLabel, color = c.textSecondary)

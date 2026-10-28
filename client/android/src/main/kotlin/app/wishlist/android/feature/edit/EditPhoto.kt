@@ -70,6 +70,12 @@ internal fun photoUploadShow(photo: PhotoDraft?, waiting: Boolean): PhotoUploadS
 }
 
 /**
+ * A picked photo still on its way (encoding on the device, sent and not in the draft yet, or PREPARING/UPLOADING):
+ * `다시 분석하기` waits (final review I-1), so the Presenter never refuses or leaves behind the photo the user sees.
+ */
+internal fun photoOnItsWay(photo: PhotoDraft?, waiting: Boolean): Boolean = photoUploadShow(photo, waiting) == PhotoUploadShow.Uploading
+
+/**
  * 편집 중 사진 칸 위에 겹치는 층(사진 칸 노드는 그대로 두어 C5 공유 요소가 바뀌지 않는다): 고른 사진의 기기 미리보기,
  * 뺀 사진의 자리표시, 올리는 중·실패 표시(`다시 시도`·`되돌리기`), 오른쪽 아래 `사진 변경` pill(보드 FProductEdit).
  */

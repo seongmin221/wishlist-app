@@ -167,4 +167,34 @@ final class EditTextTests: XCTestCase {
         XCTAssertEqual(tracker.observe(editing: true, token: nil, saving: false), .dropped)
         XCTAssertFalse(tracker.busy)
     }
+
+    /// Final review I-1: 다시 분석 starting while a sent pick is not in the draft means the Presenter refused it.
+    func testReanalysisStartingWithoutTheSentPickDropsIt() {
+        var tracker = PhotoPickTracker()
+        let id = tracker.begin(currentToken: 2)
+        // Not sent yet (the file is still loading or encoding): nothing is decided.
+        XCTAssertEqual(tracker.observe(editing: true, token: 2, saving: false, reanalyzing: true), .none)
+        XCTAssertTrue(tracker.sent(id))
+        XCTAssertEqual(tracker.observe(editing: true, token: 2, saving: false, reanalyzing: true), .dropped)
+        XCTAssertFalse(tracker.busy)
+    }
+
+    func testAPickThatLandsDuringReanalysisIsNotDropped() {
+        var tracker = PhotoPickTracker()
+        let id = tracker.begin(currentToken: nil)
+        XCTAssertTrue(tracker.sent(id))
+        XCTAssertEqual(tracker.observe(editing: true, token: 1, saving: false, reanalyzing: true), .landed)
+    }
+
+    /// Final review I-1: 다시 분석하기 waits while a picked photo is on its way (loading, encoding, sent, preparing, uploading).
+    func testReanalysisWaitsWhileAPhotoIsOnItsWay() {
+        func picked(_ status: PhotoUploadStatus) -> PhotoDraft { PhotoDraftPicked(token: 1, status: status, mediaId: nil, error: nil) }
+        XCTAssertTrue(EditText.photoOnItsWay(nil, pickBusy: true))
+        XCTAssertTrue(EditText.photoOnItsWay(picked(.preparing), pickBusy: false))
+        XCTAssertTrue(EditText.photoOnItsWay(picked(.uploading), pickBusy: false))
+        XCTAssertFalse(EditText.photoOnItsWay(picked(.ready), pickBusy: false))
+        XCTAssertFalse(EditText.photoOnItsWay(picked(.failed), pickBusy: false))
+        XCTAssertFalse(EditText.photoOnItsWay(PhotoDraftKeep.shared, pickBusy: false))
+        XCTAssertFalse(EditText.photoOnItsWay(nil, pickBusy: false))
+    }
 }

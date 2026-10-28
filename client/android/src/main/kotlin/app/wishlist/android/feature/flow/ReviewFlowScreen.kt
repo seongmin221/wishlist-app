@@ -30,7 +30,6 @@ import app.wishlist.android.designsystem.LocalWLColors
 import app.wishlist.android.designsystem.WLLineIcon
 import app.wishlist.android.designsystem.WLText
 import app.wishlist.android.designsystem.WLType
-import app.wishlist.android.feature.edit.PickerSheets
 import app.wishlist.shared.presentation.HomeFlowPhase
 import app.wishlist.shared.presentation.HomeFlowPresenter
 import app.wishlist.shared.presentation.HomeFlowState
@@ -45,7 +44,7 @@ private val StackMaxHeight = 574.dp
  * 마지막 카드를 던진 뒤 결정이 아직 저장 중이면 "마지막 결정을 저장하고 있어요"를 보이고, 끝 요약은 `확정 n · 보류 n`이다.
  */
 @Composable
-internal fun ReviewFlowScreen(title: String, state: HomeFlowState, presenter: HomeFlowPresenter, sheets: PickerSheets) {
+internal fun ReviewFlowScreen(title: String, state: HomeFlowState, presenter: HomeFlowPresenter, sheets: FlowSheets) {
     val motion = rememberReviewStackMotion { if (it == ThrowDecision.Right) presenter.confirm() else presenter.defer() }
     val current = state.current
     ResetDragOnSwap(current, motion)
@@ -67,8 +66,8 @@ internal fun ReviewFlowScreen(title: String, state: HomeFlowState, presenter: Ho
                         upcoming = if (done) 0 else state.upcoming.size,
                         motion = motion,
                         modifier = Modifier.fillMaxWidth().heightIn(max = StackMaxHeight).fillMaxHeight().align(Alignment.TopCenter),
-                        onChangeCategory = { sheets.openCategory(HomeFlowText.reviewCategoryId(it)) },
-                        onChangePurpose = { sheets.openPurpose(HomeFlowText.reviewPurposeId(it)) },
+                        onChangeCategory = { sheets.openCategory(it.item.id, HomeFlowText.reviewCategoryId(it)) },
+                        onChangePurpose = { sheets.openPurpose(it.item.id, HomeFlowText.reviewPurposeId(it)) },
                     )
                 }
             }

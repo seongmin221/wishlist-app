@@ -2,6 +2,8 @@
 
 package app.wishlist.android.feature.edit
 
+import app.wishlist.shared.domain.PhotoDraft
+import app.wishlist.shared.domain.PhotoUploadStatus
 import app.wishlist.shared.presentation.PhotoBytes
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -19,8 +21,13 @@ import org.junit.Test
  */
 class PhotoPicksTest {
     private val delivered = mutableListOf<Int>()
+    /** Whether the Presenter can take a pick right now (false: saving or 다시 분석 running). */
+    private var presenterIdle = true
 
-    private fun TestScope.picks() = PhotoPicks(this, encodeContext = StandardTestDispatcher(testScheduler)) { delivered += it.size }
+    private fun TestScope.picks() = PhotoPicks(this, encodeContext = StandardTestDispatcher(testScheduler), logFailure = { _, _ -> }) {
+        if (presenterIdle) delivered += it.size
+        presenterIdle
+    }
 
     @Test fun aPickWaitsUntilTheDraftShowsItsNewToken() = runTest {
         val picks = picks()
@@ -36,9 +43,9 @@ class PhotoPicksTest {
         // Sent, but the Presenter has not published it yet: still waiting (a save now would go without it).
         assertFalse(picks.state.value.encoding)
         assertTrue(picks.state.value.waiting)
-        picks.observeDraftToken(3L) // the old pick's token
+        picks.observeDraft(3L, saving = false, reanalyzing = false) // the old pick's token
         assertTrue(picks.state.value.waiting)
-        picks.observeDraftToken(4L)
+        picks.observeDraft(4L, saving = false, reanalyzing = false)
         assertFalse(picks.state.value.waiting)
     }
 
@@ -46,9 +53,9 @@ class PhotoPicksTest {
         val picks = picks()
         picks.pick(preview = null, beforeToken = null) { ByteArray(1) }
         advanceUntilIdle()
-        picks.observeDraftToken(null)
+        picks.observeDraft(null, saving = false, reanalyzing = false)
         assertTrue(picks.state.value.waiting)
-        picks.observeDraftToken(1L)
+        picks.observeDraft(1L, saving = false, reanalyzing = false)
         assertFalse(picks.state.value.waiting)
     }
 
@@ -78,12 +85,82 @@ class PhotoPicksTest {
         val picks = picks()
         picks.pick(preview = null, beforeToken = null) { ByteArray(1) }
         advanceUntilIdle()
-        picks.observeDraftToken(1L)
+        picks.observeDraft(1L, saving = false, reanalyzing = false)
         picks.pick(preview = null, beforeToken = 1L) { ByteArray(2) }
         advanceUntilIdle()
         assertTrue(picks.state.value.waiting)
-        picks.observeDraftToken(2L)
+        picks.observeDraft(2L, saving = false, reanalyzing = false)
         assertFalse(picks.state.value.waiting)
         assertEquals(listOf(1, 2), delivered)
+    }
+
+    // Final review M1: a decode that runs out of memory is an unreadable photo, not a crash.
+    @Test fun anOutOfMemoryWhileEncodingIsAnUnreadablePick() = runTest {
+        val picks = picks()
+        picks.pick(preview = null, beforeToken = null) { throw OutOfMemoryError("decode") }
+        advanceUntilIdle()
+        assertFalse(picks.state.value.waiting)
+        assertEquals(1, picks.state.value.unreadable)
+        assertTrue(delivered.isEmpty())
+    }
+
+    // Final review I-1: a pick the Presenter cannot take (saving, 다시 분석) ends the wait with the "not applied" notice.
+    @Test fun aPickThePresenterCannotTakeNowIsDroppedWithANotice() = runTest {
+        val picks = picks()
+        picks.pick(preview = null, beforeToken = null) { ByteArray(1) }
+        advanceUntilIdle()
+        picks.observeDraft(1L, saving = false, reanalyzing = false)
+        presenterIdle = false
+        picks.pick(preview = null, beforeToken = 1L) { ByteArray(2) }
+        advanceUntilIdle()
+        assertFalse(picks.state.value.waiting)
+        assertEquals(1, picks.state.value.dropped)
+        assertEquals(listOf(1), delivered)
+        picks.consumeDropped()
+        assertEquals(0, picks.state.value.dropped)
+    }
+
+    @Test fun aSentPickEndsWhenReanalysisStartsWithoutIt() = runTest {
+        val picks = picks()
+        picks.pick(preview = null, beforeToken = 3L) { ByteArray(1) }
+        advanceUntilIdle()
+        picks.observeDraft(3L, saving = false, reanalyzing = true)
+        assertFalse(picks.state.value.waiting)
+        assertEquals(1, picks.state.value.dropped)
+    }
+
+    @Test fun aSentPickEndsWhenThePresenterIsIdleAgainWithoutIt() = runTest {
+        val picks = picks()
+        picks.pick(preview = null, beforeToken = null) { ByteArray(1) }
+        advanceUntilIdle()
+        // Idle before the Presenter has seen the pick: still on its way.
+        picks.observeDraft(null, saving = false, reanalyzing = false)
+        assertTrue(picks.state.value.waiting)
+        picks.observeDraft(null, saving = true, reanalyzing = false)
+        assertTrue(picks.state.value.waiting)
+        // The save ran and ended without this pick's token.
+        picks.observeDraft(null, saving = false, reanalyzing = false)
+        assertFalse(picks.state.value.waiting)
+        assertEquals(1, picks.state.value.dropped)
+    }
+
+    @Test fun aPickThatLandsWhileBusyIsNotDropped() = runTest {
+        val picks = picks()
+        picks.pick(preview = null, beforeToken = null) { ByteArray(1) }
+        advanceUntilIdle()
+        picks.observeDraft(1L, saving = true, reanalyzing = false)
+        assertFalse(picks.state.value.waiting)
+        assertEquals(0, picks.state.value.dropped)
+    }
+
+    @Test fun reanalysisWaitsWhileAPhotoIsOnItsWay() {
+        fun picked(status: PhotoUploadStatus) = PhotoDraft.Picked(token = 1, status = status, mediaId = null, error = null)
+        assertTrue(photoOnItsWay(null, waiting = true))
+        assertTrue(photoOnItsWay(picked(PhotoUploadStatus.PREPARING), waiting = false))
+        assertTrue(photoOnItsWay(picked(PhotoUploadStatus.UPLOADING), waiting = false))
+        assertFalse(photoOnItsWay(picked(PhotoUploadStatus.READY), waiting = false))
+        assertFalse(photoOnItsWay(picked(PhotoUploadStatus.FAILED), waiting = false))
+        assertFalse(photoOnItsWay(PhotoDraft.Keep, waiting = false))
+        assertFalse(photoOnItsWay(null, waiting = false))
     }
 }

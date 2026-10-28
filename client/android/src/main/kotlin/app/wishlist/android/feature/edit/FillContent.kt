@@ -98,7 +98,10 @@ internal fun FillContent(item: WishlistItem, noticeRes: Int, state: ItemDetailSt
         verticalArrangement = Arrangement.spacedBy(WishlistTokens.Space.s20),
     ) {
         val reanalyze = !editing && ItemAction.REANALYZE in item.allowedActions
-        NoticeCard(stringResource(noticeRes), DisplayFormat.host(item.sourceUrl), action = if (reanalyze) { { ReanalyzeButton(state.reanalyzing, presenter::reanalyze) } } else null)
+        NoticeCard(stringResource(noticeRes), DisplayFormat.host(item.sourceUrl), action = if (reanalyze) {
+            // Not while a picked photo is still on its way (final review I-1; the view has no draft, so normally never).
+            { ReanalyzeButton(state.reanalyzing, enabled = !host.pick.waiting, presenter::reanalyze) }
+        } else null)
         WLText(stringResource(R.string.edit_fill_guide), WLType.body.copy(lineHeight = 1.5.em), color = c.textSecondary)
         if (draft == null) {
             Column(verticalArrangement = Arrangement.spacedBy(WishlistTokens.Space.s8)) {
@@ -188,14 +191,15 @@ private fun FillNameRow(value: String, enabled: Boolean, onValueChange: (String)
 
 /** `다시 분석`: 높이 40 pill(sheetField), 다시 아이콘 16 + 13/500. 요청 중에는 진행 표시. */
 @Composable
-private fun ReanalyzeButton(running: Boolean, onClick: () -> Unit) {
+private fun ReanalyzeButton(running: Boolean, enabled: Boolean, onClick: () -> Unit) {
     val c = LocalWLColors.current
     Row(
         Modifier
             .height(40.dp)
             .clip(RoundedCornerShape(WishlistTokens.Radius.pill))
             .background(c.sheetField)
-            .clickable(enabled = !running, role = Role.Button, onClick = onClick)
+            .alpha(if (enabled) 1f else DISABLED_ALPHA)
+            .clickable(enabled = enabled && !running, role = Role.Button, onClick = onClick)
             .padding(start = 12.dp, end = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),

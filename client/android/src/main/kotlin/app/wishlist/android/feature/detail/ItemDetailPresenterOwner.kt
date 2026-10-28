@@ -25,15 +25,22 @@ class ItemDetailPresenterOwner(val presenter: ItemDetailPresenter) : ViewModel()
     val state: StateFlow<ItemDetailState> get() = presenter.state
 
     /** C8: the picked photo's local preview and its JPEG re-encode (off the main thread, outlives a rotation). */
-    private val photos = PhotoPicks(viewModelScope) { presenter.pickPhoto(it) }
+    private val photos = PhotoPicks(viewModelScope) {
+        // A pick that arrives while the edit saves is not taken (the Presenter would drop it).
+        if (presenter.state.value.saving) return@PhotoPicks false
+        presenter.pickPhoto(it)
+        true
+    }
     internal val photoPick: StateFlow<PhotoPick> get() = photos.state
 
     /** [beforeToken]: the draft's pick token at the tap; the pick waits until the draft shows a newer one. */
     internal fun pickPhoto(resolver: ContentResolver, uri: Uri, beforeToken: Long?) = photos.pick(resolver, uri, beforeToken)
 
-    internal fun observeDraftPhoto(token: Long?) = photos.observeDraftToken(token)
+    internal fun observeDraftPhoto(token: Long?, saving: Boolean, reanalyzing: Boolean) = photos.observeDraft(token, saving, reanalyzing)
 
     fun consumeUnreadable() = photos.consumeUnreadable()
+
+    fun consumeDropped() = photos.consumeDropped()
 
     /** The preview is dropped when the draft no longer shows a pick (revert, remove, cancel, save). */
     fun forgetPhoto() = photos.forget()

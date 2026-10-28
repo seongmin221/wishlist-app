@@ -4,12 +4,23 @@ import SwiftUI
 import UIKit
 
 extension ItemDetailPresenterOwner {
-    /// The picked file bytes → upload JPEG (`JpegEncoder`, off the main thread) → the local preview and
-    /// `pickPhoto` (KMP cleans, checks and uploads at once). False when the bytes are not a usable image.
-    /// Nothing happens when the edit ended meanwhile.
-    func pickPhoto(data: Data) async -> Bool {
-        guard state.draft != nil, !state.saving else { return true }
-        let id = beginPick()
+    /// A photo was chosen: the pick starts now, before its file loads (an iCloud photo may take a while), so
+    /// 저장 and 사진 변경 wait from the choice (final review I-1). Nil: no edit open, or it is saving.
+    func beginPhotoPick() -> Int? {
+        guard state.draft != nil, !state.saving else { return nil }
+        return beginPick()
+    }
+
+    /// The chosen file's bytes (nil: it could not be loaded) → upload JPEG (`JpegEncoder`, off the main thread)
+    /// → the local preview and `pickPhoto` (KMP cleans, checks and uploads at once), for pick `id`. False when
+    /// the bytes are not a usable image. Nothing happens when the edit ended meanwhile; a save that started
+    /// meanwhile is told (the pick did not go with it).
+    func pickPhoto(data: Data?, id: Int) async -> Bool {
+        guard pick.pending?.id == id else { return true }
+        guard let data else {
+            dropPick(id)
+            return false
+        }
         let encoded = await Task.detached(priority: .userInitiated) { () -> (Data, UIImage?)? in
             guard let jpeg = JpegEncoder.encode(data) else { return nil }
             // Decoded here, not at first draw on the main thread.
@@ -20,14 +31,26 @@ extension ItemDetailPresenterOwner {
             return false
         }
         let (jpeg, preview) = encoded
-        // The edit ended, a save started, or a newer pick replaced this one meanwhile.
-        guard state.draft != nil, !state.saving, pick.sent(id) else {
+        // The edit ended, or a newer pick replaced this one meanwhile.
+        guard state.draft != nil, pick.pending?.id == id else {
             dropPick(id)
             return true
         }
+        guard !state.saving else {
+            dropPick(id)
+            noteDroppedPick()
+            return true
+        }
+        _ = pick.sent(id)
         pickedPreview = preview
         presenter.pickPhoto(photo: PhotoBytesIosKt.photoBytes(data: jpeg))
         return true
+    }
+
+    /// A pick from bytes already at hand (tests, DEBUG screens).
+    func pickPhoto(data: Data) async -> Bool {
+        guard let id = beginPhotoPick() else { return true }
+        return await pickPhoto(data: data, id: id)
     }
 
     /// Starts a pending pick over the draft's current photo (`PhotoPickTracker`).
@@ -62,12 +85,11 @@ struct DetailPhotoPicker: ViewModifier {
             .onChange(of: selection) { _, item in
                 guard let item else { return }
                 selection = nil
+                // The pick (and the wait) starts at the choice, before the file loads (final review I-1).
+                guard let id = owner.beginPhotoPick() else { return }
                 Task { @MainActor in
-                    guard let data = try? await item.loadTransferable(type: Data.self) else {
-                        onUnreadable()
-                        return
-                    }
-                    if !(await owner.pickPhoto(data: data)) { onUnreadable() }
+                    let data = try? await item.loadTransferable(type: Data.self)
+                    if !(await owner.pickPhoto(data: data, id: id)) { onUnreadable() }
                 }
             }
     }

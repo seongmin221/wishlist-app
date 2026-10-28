@@ -57,6 +57,18 @@ final class FlowSaveTests: XCTestCase {
         XCTAssertEqual(DetailLine("edit.photo.uploading").resolve(ko), "사진을 올리는 중")
     }
 
+    /// Final review M2 (Android `aiLine(card)`): a field the card draft changed (`변경`) is the user's, so it leaves the AI line.
+    func testAILineDropsWhatTheCardDraftChanged() {
+        let keep = FlowCardDraft(category: ChangeKeep.shared, purpose: ChangeKeep.shared)
+        XCTAssertEqual(FlowSaveText.aiLineKey(draft: keep, category: .ai, purpose: .ai), "flow.review.ai.both")
+        let category = FlowCardDraft(category: ChangeSet<CategoryRef>(value: CategoryRef(id: "C027", name: "이어폰")), purpose: ChangeKeep.shared)
+        XCTAssertEqual(FlowSaveText.aiLineKey(draft: category, category: .ai, purpose: .ai), "flow.review.ai.purpose")
+        let purpose = FlowCardDraft(category: ChangeKeep.shared, purpose: ChangeClear.shared)
+        XCTAssertEqual(FlowSaveText.aiLineKey(draft: purpose, category: .ai, purpose: .ai), "flow.review.ai.category")
+        let both = FlowCardDraft(category: ChangeSet<CategoryRef>(value: CategoryRef(id: "C027", name: nil)), purpose: ChangeClear.shared)
+        XCTAssertNil(FlowSaveText.aiLineKey(draft: both, category: .ai, purpose: .ai))
+    }
+
     // MARK: Owner over the Fake
 
     @MainActor
@@ -158,6 +170,52 @@ final class FlowSaveTests: XCTestCase {
         let id = owner.state.current?.item.id
         owner.skip()
         await SharedTestRuntime.eventually { owner.state.current?.item.id != id && owner.pickedPreview == nil && !owner.photoBusy }
+    }
+
+    /// Final review I-1: the pick starts when the photo is chosen (before its file loads), so 저장하고 다음 and
+    /// 다시 분석하기 wait through the iCloud download too; a chosen file that never arrives ends the wait.
+    @MainActor
+    func testFillPickWaitsFromTheChoiceAndAFailedLoadEndsIt() async throws {
+        let runtime = await SharedTestRuntime.readyDebug()
+        defer { runtime.close() }
+        let owner = await started(runtime, .fill)
+        defer { owner.close() }
+        await SharedTestRuntime.eventually { owner.state.fill != nil }
+
+        let id = try XCTUnwrap(owner.beginFillPick())
+        XCTAssertTrue(owner.photoBusy)
+        XCTAssertTrue(EditText.photoOnItsWay(owner.state.fill?.photo, pickBusy: owner.photoBusy))
+        let readable = await owner.pickFillPhoto(data: nil, id: id)
+        XCTAssertFalse(readable)
+        XCTAssertFalse(owner.photoBusy)
+        XCTAssertEqual(owner.photoDropNotices, 0)
+    }
+
+    /// Final review I-1: a pick that meets 다시 분석 is never stuck nor lost silently: either the Presenter took it
+    /// (the draft holds it) or the owner says it was not applied. (The Fake answers fast, so either can happen.)
+    @MainActor
+    func testAPickArrivingDuringReanalysisIsDroppedWithANotice() async throws {
+        let runtime = await SharedTestRuntime.readyDebug()
+        defer { runtime.close() }
+        let probe = await started(runtime, .fill)
+        let target = try XCTUnwrap(probe.state.current?.item)
+        probe.close()
+        _ = try await XCTUnwrap(runtime.debugControls()).makeReanalyzable(itemId: target.id)
+        let owner = await started(runtime, .fill)
+        defer { owner.close() }
+        await SharedTestRuntime.eventually { owner.state.current?.item.id == target.id && owner.state.fill != nil }
+
+        // The file was chosen; 다시 분석 then started (it fails offline, so the card stays).
+        let id = try XCTUnwrap(owner.beginFillPick())
+        try XCTUnwrap(runtime.debugControls()).failNextItemMutation(api: .item06, kind: .network, code: nil)
+        owner.reanalyze()
+        await SharedTestRuntime.eventually { owner.state.reanalyzing || owner.state.notice != nil }
+        _ = await owner.pickFillPhoto(data: try XCTUnwrap(Self.photo()), id: id)
+        await SharedTestRuntime.eventually(timeout: 10) { !owner.state.reanalyzing && !owner.photoBusy }
+        XCTAssertFalse(owner.photoBusy)
+        let landed = owner.state.fill?.photo is PhotoDraftPicked
+        XCTAssertTrue(landed != (owner.photoDropNotices == 1), "landed \(landed), notices \(owner.photoDropNotices)")
+        XCTAssertEqual(owner.state.current?.item.id, target.id)
     }
 
     @MainActor

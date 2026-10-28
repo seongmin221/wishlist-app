@@ -40,6 +40,18 @@ enum FlowSaveText {
         }
     }
 
+    /// The card's AI line (Android `HomeFlowText.aiLine(card)`): a field the card draft changed (`변경`) is the
+    /// user's now, so it leaves the line (final review M2).
+    static func aiLineKey(_ card: HomeFlowCard) -> String? {
+        aiLineKey(draft: card.draft, category: card.item.category.source, purpose: card.item.purpose.source)
+    }
+
+    static func aiLineKey(draft: FlowCardDraft, category: ValueSource?, purpose: ValueSource) -> String? {
+        let categoryChanged = if case .set = onEnum(of: draft.category) { true } else { false }
+        let purposeKept = if case .keep = onEnum(of: draft.purpose) { true } else { false }
+        return HomeTodoText.aiLineKey(category: categoryChanged ? .user : category, purpose: purposeKept ? purpose : .user)
+    }
+
     /// The review card's category: the card draft over the item (`Keep` = the item's).
     static func category(_ card: HomeFlowCard) -> CategoryRef? {
         switch onEnum(of: card.draft.category) {

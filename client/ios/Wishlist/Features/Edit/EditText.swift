@@ -91,6 +91,12 @@ enum EditText {
         }
     }
 
+    /// A picked photo still on its way (loading or encoding on the device, sent and not in the draft yet, or
+    /// PREPARING/UPLOADING): `다시 분석하기` waits (final review I-1).
+    static func photoOnItsWay(_ photo: PhotoDraft?, pickBusy: Bool) -> Bool {
+        DetailPhotoLayer.of(photo, encoding: pickBusy) == .busy
+    }
+
     /// The line under a marked field. Name: empty or breaking the text rule; category: none chosen or no
     /// longer available.
     static func fieldError(_ field: DraftField, draft: ItemDraft?) -> String {
@@ -220,8 +226,10 @@ struct PhotoPickTracker: Equatable {
         if pending?.id == id { pending = nil }
     }
 
-    /// One Presenter state: `editing` (a draft is open), the draft's pick token, `saving`.
-    mutating func observe(editing: Bool, token: Int64?, saving: Bool) -> Outcome {
+    /// One Presenter state: `editing` (a draft is open), the draft's pick token, `saving`, `reanalyzing`. A sent
+    /// pick the draft does not show is dropped once 다시 분석 runs or a save ends without it (the Presenter refuses
+    /// picks while busy; final review I-1).
+    mutating func observe(editing: Bool, token: Int64?, saving: Bool, reanalyzing: Bool = false) -> Outcome {
         guard var p = pending else { return .none }
         guard editing else {
             pending = nil
@@ -231,6 +239,10 @@ struct PhotoPickTracker: Equatable {
         if let token, token != p.baseToken {
             pending = nil
             return .landed
+        }
+        if reanalyzing {
+            pending = nil
+            return .dropped
         }
         if saving {
             p.sawSaving = true
