@@ -1,5 +1,7 @@
 # 서버 연동 상태
 
+> 2026-10-27 C8 갱신: ITEM-04~08·MEDIA-01/02·PUR-01 SELECT를 Fake·Remote·MockEngine으로 구현했다. DEBUG FAKE / RELEASE UNAVAILABLE. Remote는 MockEngine 테스트로만 검증했고 실서버·Firebase·실기기는 미실행이다. C7 문서의 ITEM 번호 표기 오류는 [C8 기록](../../history/architecture/client/c8-item-mutations-implementation-2026-10-27.md#api-번호-정정)에서 정정했다.
+>
 > 2026-10-27 C5 PR B #22 develop 통합: 사진 공유 요소 전환은 API를 바꾸지 않아 이 표는 그대로다(#22 Draft OPEN).
 >
 > 2026-10-27: 서버 B9 완료로 DUP-01/02의 서버 열만 갱신했다([계약](../server/duplicate-resolution-api.md)). 클라이언트 연결은 C10이다.
@@ -46,7 +48,7 @@ C3는 fake 인증만 쓴다(C3-D2). Apple Developer 가입 뒤 별도 "인증 �
 
 ## C6: 목적 (PUR-01~04, ITEM-02 purposeId)
 
-- **계약:** [B3 목적 API](../server/purpose-management-api.md). SUMMARY는 limit·cursor를 생략하여 전체 snapshot을 읽고, 진입·foreground·사용자 갱신 시 처음부터 교체한다. SELECT 소비 화면은 C8 이후다.
+- **계약:** [B3 목적 API](../server/purpose-management-api.md). SUMMARY는 limit·cursor를 생략하여 전체 snapshot을 읽고, 진입·foreground·사용자 갱신 시 처음부터 교체한다. SELECT는 C8 목적 시트가 소비한다(아래 C8 절).
 - **변환:** `PurposeStyleKeys`가 UI 소문자 token과 서버 대문자 6색·8아이콘을 명시적으로 매핑한다. 알 수 없는 응답 key는 보존하고 중립 placeholder를 표시하며, 요청은 알려진 key만 허용한다.
 - **Fake:** 생성 receipt·최신 replay, 30개/60초 10건, CAS, 편집 무변경, 생성·후보 유입 활동순, 모든 ACTIVE 후보 membership·최대 4개 preview를 재현한다. 삭제·후보 추가·종료·아카이브 API는 범위 밖이다.
 - **검증 경계:** `ScriptedPurposeServer`는 Fake를 HTTP 표현으로 감싼 MockEngine이다. 클라이언트 URL·query·헤더·JSON·오류·계정 경계를 검증하며 실제 서버 구현이나 Firebase 연동의 증거가 아니다.
@@ -64,9 +66,19 @@ C3는 fake 인증만 쓴다(C3-D2). Apple Developer 가입 뒤 별도 "인증 �
 - **검증 경계:** `ScriptedHomeServer`·`ScriptedCategoryServer`는 Fake를 HTTP로 감싼 MockEngine이다. 클라이언트 wire 처리 검증이며 실서버·Firebase 검증이 아니다.
 - **구현·검증:** [C7 기록](../../history/architecture/client/c7-home-review-flow-implementation-2026-10-24.md).
 
+## C8: 상품 변경·사진 (ITEM-04~08, MEDIA-01/02, PUR-01 SELECT)
+
+- **계약:** [B7 상품 사용자 변경](../server/wishlist-item-mutation-api.md), [B6 사진 업로드](../server/media-upload-api.md), [B3 PUR-01 SELECT](../server/purpose-management-api.md#pur-01-목록). 번호는 ITEM-04 편집 · 05 삭제 · 06 재분석 · 07 직접 보완 · 08 검토 결정이다(C7 문서 표기 정정).
+- **앱 backend:** DEBUG는 ITEM-04~08·MEDIA-01/02·PUR-01(SELECT 포함)이 FAKE, RELEASE는 UNAVAILABLE이다. REMOTE는 MockEngine 테스트에서만 조립한다.
+- **Remote 검증 경계:** `ScriptedItemMutationServer`·`ScriptedMediaServer`·`ScriptedPurposeServer`(SELECT 분기)는 Fake store를 HTTP로 감싼 MockEngine이다. 경로·method·헤더·body·상태 코드·오류 envelope 같은 클라이언트 wire 처리의 확인이며 실서버 검증이 아니다. 실제 GCS signed URL 동작도 확인하지 않았다.
+- **PUR-01 SELECT:** `?projection=SELECT&limit=30`, `nextCursor`를 따라 한 snapshot으로 읽는다. 반복 cursor·30쪽 초과는 INVALID_RESPONSE다.
+- **오류 매핑:** `ErrorKind` 값은 늘리지 않았다. 410은 CONFLICT(code 보존), `Retry-After`는 429·503에서 읽고 `details.reason`을 `ClientError.reason`으로 전달한다.
+- **알려진 차이·한계:** 목록·홈 카드에는 `deletionImpact`·`imageMediaId`가 없는 구간이 있어 미리보기 썸네일은 URL로 key한다. Fake media 객체 저장소는 ready로 게이트되지 않는다. 자세한 목록은 [C8 기록](../../history/architecture/client/c8-item-mutations-implementation-2026-10-27.md#알려진-한계와-미룬-minor)에 있다.
+- **구현·검증:** [C8 기록](../../history/architecture/client/c8-item-mutations-implementation-2026-10-27.md).
+
 ## Fake 상태 규칙
 
-FakeStore가 단독으로 생성 idempotency·최신 snapshot 재전송·삭제 tombstone·version CAS·직접 보완·검토·재분석 generation을 관리한다. `FakeControls`의 edit/manual-completion/review/delete/reanalyze는 개발용 상태 제어이며 ITEM-04~08의 공개 wire 저장소 구현이 아니다. 삭제 반복과 늦은 분석 무시를 포함한 상태 규칙 및 계정 변경 중 지연 요청을 host/Native에서 검증했다. 카테고리는 CAT-01~04, 목적은 PUR-01 SUMMARY·PUR-02~04를 구현했다. 카테고리/목적 삭제·archive/restore는 구현하지 않았다.
+FakeStore가 단독으로 생성 idempotency·최신 snapshot 재전송·삭제 tombstone·version CAS·직접 보완·검토·재분석 generation을 관리한다. `FakeControls`의 edit/manual-completion/review/delete/reanalyze는 개발용 상태 제어이며, C8부터 같은 규칙을 공개 `ItemMutationRepository` Fake 구현(ITEM-04~08)이 쓴다. 삭제 반복과 늦은 분석 무시를 포함한 상태 규칙 및 계정 변경 중 지연 요청을 host/Native에서 검증했다. 카테고리는 CAT-01~04, 목적은 PUR-01 SUMMARY·PUR-02~04를 구현했다. 카테고리/목적 삭제·archive/restore는 구현하지 않았다.
 
 ## API별 상태
 
@@ -75,11 +87,11 @@ FakeStore가 단독으로 생성 idempotency·최신 snapshot 재전송·삭제 
 | ITEM-01 | B1 완료 | C2 기반 → C3 사용(공유 전송) | FAKE / UNAVAILABLE | 구현 · 공통 계약 17개 통과 · C3 snapshot create | 구현 · `RemoteItemRepository` | 공통 계약 17개 + Remote 집중 테스트 통과 | 실HTTP·DB repository 검증 / 앱·Firebase 미실행 |
 | ITEM-02 | B4 완료 | C5 카테고리 범위(목록·이어 붙이기) → C6 목적 범위 → C7 window·anchor·previousCursor | FAKE / UNAVAILABLE | 구현(카테고리·목적 범위) · keyset cursor · C7 window·anchor fallback·복귀 cursor | 구현(카테고리·목적 범위) · `RemoteItemListRepository` · C7 around 요청 | 공통 계약 통과(C7 window 3개 추가, Fake 감싼 MockEngine) | 미실행 |
 | ITEM-03 | B1 완료 · B7 deletionImpact | C2 기반 → C3 refresh 사용 → C4 상품 상세 조회(PR A, 캐시 decorator 경유) | FAKE / UNAVAILABLE | 구현 · 공통 계약 17개 통과 | 구현 · `RemoteItemRepository` | 공통 계약 17개 + Remote 집중 테스트 통과 | 실HTTP·DB repository 검증 / 앱·Firebase 미실행 |
-| ITEM-04 | B7 완료 | C8 | UNAVAILABLE / UNAVAILABLE | 상태 규칙 구현 · FakeControls 전용 · wire 명령 미구현 | 미구현 · C8 | 미실행 | 미실행 |
-| ITEM-05 | B7 완료 | C8 | UNAVAILABLE / UNAVAILABLE | 상태 규칙 구현 · FakeControls 전용 · wire 명령 미구현 | 미구현 · C8 | 미실행 | 미실행 |
-| ITEM-06 | B7 완료 | C8 | UNAVAILABLE / UNAVAILABLE | 상태 규칙 구현 · FakeControls 전용 · wire 명령 미구현 | 미구현 · C8 | 미실행 | 미실행 |
-| ITEM-07 | B7 완료 | C8 | UNAVAILABLE / UNAVAILABLE | 상태 규칙 구현 · FakeControls 전용 · wire 명령 미구현 | 미구현 · C8 | 미실행 | 미실행 |
-| ITEM-08 | B7 완료 | C8 | UNAVAILABLE / UNAVAILABLE | 상태 규칙 구현 · FakeControls 전용 · wire 명령 미구현 | 미구현 · C8 | 미실행 | 미실행 |
+| ITEM-04 | B7 완료 | C8 | FAKE / UNAVAILABLE | 구현 · B7 규칙(바뀐 값만 USER·검토 자동 확정·VERSION/STATE 409·422 fields) · 공통 계약 | 구현 · PATCH, 바뀐 필드만 | 공통 계약 16개 시나리오(Fake·MockEngine) 통과 | 미실행 |
+| ITEM-05 | B7 완료 | C8 | FAKE / UNAVAILABLE | 구현 · 204·반복 삭제·tombstone·ARCHIVED 409 | 구현 · DELETE 204 | 공통 계약 통과 | 미실행 |
+| ITEM-06 | B7 완료 | C8 | FAKE / UNAVAILABLE | 구현 · Idempotency-Key replay·60초 10건 429 | 구현 · POST analysis-attempts | 공통 계약 통과 | 미실행 |
+| ITEM-07 | B7 완료 | C8 | FAKE / UNAVAILABLE | 구현 · 이름·category 필수·검토 확정 | 구현 · PUT manual-completion | 공통 계약 통과 | 미실행 |
+| ITEM-08 | B7 완료 | C8 | FAKE / UNAVAILABLE | 구현 · 확정·보류 + category/purpose 초안 | 구현 · PUT review-decision | 공통 계약 통과 | 미실행 |
 | HOME-01 | B4 완료 | C7 | FAKE / UNAVAILABLE | 구현 · 세 그룹 고정 순서·미리보기 4·목적 3 | 구현 · `RemoteHomeRepository` | Fake/Remote 공통 계약 9개 + mapper·wire 테스트 통과 | 미실행 |
 | HOME-02 | B4 완료 | C7 | FAKE / UNAVAILABLE | 구현 · 그룹 page·anchor window·fallback·cursor scope | 구현 · `RemoteHomeRepository` | Fake/Remote 공통 계약(HOME-01과 같은 9개 묶음) 통과 | 미실행 |
 | DUP-01 | B9 완료 | C10 | UNAVAILABLE / UNAVAILABLE | 미구현 | 미구현 · C10 | 미실행 | 미실행 |
@@ -90,7 +102,7 @@ FakeStore가 단독으로 생성 idempotency·최신 snapshot 재전송·삭제 
 | CAT-04 | B2 완료 | C5 | FAKE / UNAVAILABLE | 구현 · version CAS·동일 내용 무변경·null 해제 | 구현 · 바뀐 필드만·명시적 null | 공통 계약 통과 + Remote 전용 | 미실행 |
 | CAT-05 | B8 미구현 | C9 | UNAVAILABLE / UNAVAILABLE | 미구현 | 미구현 · C9 | 미실행 | 미실행 |
 | CAT-06 | B8 미구현 | C9 | UNAVAILABLE / UNAVAILABLE | 미구현 | 미구현 · C9 | 미실행 | 미실행 |
-| PUR-01 | B3 완료 | C6 | FAKE / UNAVAILABLE | 구현 · SUMMARY 전체 재조회·활동순(SELECT 미구현) | 구현 · `RemotePurposeRepository` | Fake/Remote 공통 계약·wire 테스트 | 미실행 |
+| PUR-01 | B3 완료 | C6 → C8 SELECT | FAKE / UNAVAILABLE | 구현 · SUMMARY 전체 재조회·활동순 · C8 SELECT(limit 30·cursor) | 구현 · `RemotePurposeRepository` | Fake/Remote 공통 계약·wire 테스트 | 미실행 |
 | PUR-02 | B3 완료 | C6 | FAKE / UNAVAILABLE | 구현 · receipt replay·30개·60초 10건 | 구현 · `RemotePurposeRepository` | Fake/Remote 공통 계약·wire 테스트 | 미실행 |
 | PUR-03 | B3 완료 | C6 | FAKE / UNAVAILABLE | 구현 · 동적 후보 수·allowedActions·목적 표시 | 구현 · `RemotePurposeRepository` | Fake/Remote 공통 계약·wire 테스트 | 미실행 |
 | PUR-04 | B3 완료 | C6 | FAKE / UNAVAILABLE | 구현 · version CAS·명시 null·편집 활동순 유지 | 구현 · `RemotePurposeRepository` | Fake/Remote 공통 계약·wire 테스트 | 미실행 |
@@ -107,12 +119,14 @@ FakeStore가 단독으로 생성 idempotency·최신 snapshot 재전송·삭제 
 | ARC-07 | B10 미구현 | C11 | UNAVAILABLE / UNAVAILABLE | 미구현 | 미구현 · C11 | 미실행 | 미실행 |
 | ARC-08 | B10 미구현 | C11 | UNAVAILABLE / UNAVAILABLE | 미구현 | 미구현 · C11 | 미실행 | 미실행 |
 | ARC-09 | B10 미구현 | C11 | UNAVAILABLE / UNAVAILABLE | 미구현 | 미구현 · C11 | 미실행 | 미실행 |
-| MEDIA-01 | B6 구현 | C8 | UNAVAILABLE / UNAVAILABLE | 미구현 | 미구현 · C8 | 미실행 | 미실행 |
-| MEDIA-02 | B6 구현 | C8 | UNAVAILABLE / UNAVAILABLE | 미구현 | 미구현 · C8 | 미실행 | 미실행 |
+| MEDIA-01 | B6 구현 | C8 | FAKE / UNAVAILABLE | 구현 · 15분 만료·10개 슬롯·replay·410/422/429 | 구현 · `RemoteMediaRepository`·signed PUT 별도 client | 공통 계약 11개 시나리오 + wire 테스트 통과 | 미실행 |
+| MEDIA-02 | B6 구현 | C8 | FAKE / UNAVAILABLE | 구현 · `JpegPhoto.verify`로 READY/FAILED·409 object missing | 구현 · `RemoteMediaRepository` | 공통 계약 통과 | 미실행 |
 
 37개 API를 `ApiId`와 같은 순서로 등록했다(ITEM 8 / HOME 2 / DUP 2 / CAT 6 / PUR 8 / ARC 9 / MEDIA 2). SYS/WORK/OPS는 제품 API 표에 포함하지 않는다.
 
 ## C8 사진 업로드 클라이언트 계약 (서버 B6)
+
+> C8에서 구현했다. 규칙·재시도는 위 C8 절과 [C8 기록](../../history/architecture/client/c8-item-mutations-implementation-2026-10-27.md)을 따른다.
 
 서버 계약은 [사용자 이미지 업로드 API](../server/media-upload-api.md)에 있다. C8 클라이언트는 다음을 지킨다.
 
