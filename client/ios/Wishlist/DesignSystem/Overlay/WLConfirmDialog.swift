@@ -67,9 +67,15 @@ struct DialogLayer: View {
         ZStack {
             Color.clear.contentShape(Rectangle()).onTapGesture {}.ignoresSafeArea()
             if dimBelow { c.scrimDim.opacity(alpha).ignoresSafeArea().allowsHitTesting(false) }
-            WLConfirmDialogCard(spec: spec,
-                                onCancel: { state.requestDismiss(entry.id) },
-                                onConfirm: { state.confirm(entry.id) })
+            Group {
+                if let custom = spec.custom {
+                    custom()
+                } else {
+                    WLConfirmDialogCard(spec: spec,
+                                        onCancel: { state.requestDismiss(entry.id) },
+                                        onConfirm: { state.confirm(entry.id) })
+                }
+            }
                 .frame(maxWidth: 480)
                 .padding(.horizontal, WishlistTokens.Space.s24)
                 .scaleEffect(reduceMotion ? 1 : scale)

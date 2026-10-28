@@ -162,7 +162,7 @@ private struct HomePreviewTile: View {
                 .overlay(RoundedRectangle(cornerRadius: WishlistTokens.Radius.m, style: .continuous)
                     .strokeBorder(c.underline, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])))
         } else {
-            ProductPhoto(imageUrl: item.product.imageUrl, fill: false, inset: 12, placeholderColor: c.sheetField)
+            ProductPhoto(imageUrl: item.product.imageUrl, imageKey: item.product.imageKey, fill: false, inset: 12, placeholderColor: c.sheetField)
                 .background(c.sheetField)
         }
     }

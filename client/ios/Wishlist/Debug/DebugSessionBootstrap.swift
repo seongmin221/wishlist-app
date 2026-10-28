@@ -9,6 +9,7 @@ import Shared
 enum DebugSessionBootstrap {
     static func start(_ runtime: SharedRuntime, arguments: [String] = ProcessInfo.processInfo.arguments) {
         runtime.startDebugSession()
+        FakeMediaProtocol.controls = runtime.debugControls()
         DebugLaunchHooks.apply(runtime, arguments: arguments)
     }
 }

@@ -1,6 +1,7 @@
 import Observation
 import Shared
 import SwiftUI
+import UIKit
 
 /// Lifetime owner of one shared `ItemDetailPresenter` (no UI). It collects the Presenter's
 /// thread-safe state in a main-actor task and republishes the concrete item/error/loading for
@@ -18,6 +19,16 @@ final class ItemDetailPresenterOwner {
     private(set) var loading = false
     /// Bumped once per failed refresh while an item is shown; the screen shows the short notice on each change.
     private(set) var refreshNotices = 0
+    /// The whole Presenter state (C8 edit, delete and notice fields; `item`/`error`/`loading` above stay the C4 axes).
+    private(set) var state: ItemDetailState = .companion.Initial
+    /// C8: the picked photo's local preview while the draft holds that pick (`PhotoPicking`).
+    var pickedPreview: UIImage?
+    /// C8: the picked photo is still being encoded (before `pickPhoto`).
+    var encodingPhoto = false
+    /// C8: the photo picker is up (any edit view may ask for it; `DetailEditHost` presents it).
+    var photoPickerShown = false
+    /// `pickPhoto` was sent; `encodingPhoto` ends once the draft shows a pick (or the edit ended).
+    @ObservationIgnored var awaitingPick = false
     /// A state other than Initial was seen (the first load started), so a later Initial means the account moved on.
     @ObservationIgnored private(set) var seenWork = false
 
@@ -30,7 +41,7 @@ final class ItemDetailPresenterOwner {
     }()
 
     // Read from the nonisolated deinit; both are safe from any thread (Task / Kotlin close).
-    @ObservationIgnored private nonisolated(unsafe) let presenter: ItemDetailPresenter
+    @ObservationIgnored nonisolated(unsafe) let presenter: ItemDetailPresenter
     @ObservationIgnored private nonisolated(unsafe) var collection: Task<Void, Never>?
 
     init(presenter: ItemDetailPresenter) {
@@ -123,6 +134,13 @@ final class ItemDetailPresenterOwner {
         item = state.item
         error = state.error
         loading = state.loading
+        self.state = state
+        if awaitingPick, state.draft == nil || state.draft?.photo is PhotoDraftPicked {
+            awaitingPick = false
+            encodingPhoto = false
+        }
+        // The preview belongs to the pick the draft holds; a revert, a discard or a saved edit drops it.
+        if !encodingPhoto, !(state.draft?.photo is PhotoDraftPicked) { pickedPreview = nil }
         if takeRefreshNotice(item: state.item, loading: state.loading, error: state.error) { refreshNotices += 1 }
     }
 }

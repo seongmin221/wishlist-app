@@ -12,15 +12,18 @@ enum WLLineIcon {
     case plus, pen, pending
     // C6 purpose palette: the handoff SVG paths, identical to Android WLLineIcon.
     case home, plane, gift, tent, music, star, book
+    // C8 상품 편집: 사진 변경 카메라, 사진 추가 그림, 삭제 도움말 ?.
+    case camera, image, help
 
     var stroke: CGFloat {
         switch self {
         case .sorting, .checkBold, .clockBold, .warning, .plus, .pen, .pending: 2
+        case .image: 1.6
         default: 1.8
         }
     }
 
-    var round: Bool { self == .back || self == .warning }
+    var round: Bool { self == .back || self == .warning || self == .help }
 
     private static func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
 
@@ -202,6 +205,22 @@ enum WLLineIcon {
         case .phone: // rect 7 3 10 18 r2 + M11 18h2
             path.addPath(Self.rect(7, 3, 10, 18, 2))
             path.addPath(Self.lines([(p(11, 18), p(13, 18))]))
+        case .camera: // M4 8h3l2-3h6l2 3h3v11H4z + circle 12 13 3.5
+            path.addLines([p(4, 8), p(7, 8), p(9, 5), p(15, 5), p(17, 8), p(20, 8), p(20, 19), p(4, 19)])
+            path.closeSubpath()
+            path.addPath(Self.circle(12, 13, 3.5))
+        case .image: // rect 3 5 18 14 r3 + circle 9 11 2 + M21 16l-5-5-8 8
+            path.addPath(Self.rect(3, 5, 18, 14, 3))
+            path.addPath(Self.circle(9, 11, 2))
+            path.addLines([p(21, 16), p(16, 11), p(8, 19)])
+        case .help: // circle 12 12 9 + M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17h.01
+            path.addPath(Self.circle(12, 12, 9))
+            path.move(to: p(9.5, 9.5))
+            // The large arc of the circle around (12, 9.5) from its left point to (13, 11.8).
+            path.addArc(center: p(12, 9.5), radius: 2.5, startAngle: .degrees(180), endAngle: .radians(atan2(2.3, 1.0)), clockwise: false)
+            path.addQuadCurve(to: p(12, 13.4), control: p(12, 12.2))
+            path.addLine(to: p(12, 14))
+            path.addPath(Self.lines([(p(12, 17), p(12.01, 17))]))
         }
         return path
     }

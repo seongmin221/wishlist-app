@@ -1,0 +1,117 @@
+import Shared
+import XCTest
+@testable import Wishlist
+
+/// C8 detail rules on the platform side: mode, ⋯ actions, photo layer, notice and field copy, delete copy,
+/// and the text field / draft sync.
+final class EditTextTests: XCTestCase {
+    private var ko: Bundle { HomeRowText.bundle(for: "ko") ?? .main }
+
+    func testModeFollowsKindAndDraft() {
+        XCTAssertEqual(DetailEditMode.of(kind: .ready, editing: false), .view)
+        XCTAssertEqual(DetailEditMode.of(kind: .ready, editing: true), .edit)
+        XCTAssertEqual(DetailEditMode.of(kind: .incomplete, editing: false), .fill)
+        XCTAssertEqual(DetailEditMode.of(kind: .incomplete, editing: true), .fillEdit)
+        XCTAssertEqual(DetailEditMode.of(kind: .processing, editing: true), .view)
+        XCTAssertEqual(DetailEditMode.of(kind: nil, editing: true), .view)
+    }
+
+    func testMenuOffersOnlyWhatTheServerAllows() {
+        XCTAssertEqual(EditText.menuActions(allowed: [.edit, .delete, .reanalyze], kind: .ready), [.edit, .delete])
+        XCTAssertEqual(EditText.menuActions(allowed: [.delete], kind: .ready), [.delete])
+        // Processing: 삭제 only, even if EDIT came along.
+        XCTAssertEqual(EditText.menuActions(allowed: [.edit, .delete], kind: .processing), [.delete])
+        // An incomplete item that only allows manual completion still opens the same edit.
+        XCTAssertEqual(EditText.menuActions(allowed: [.manualComplete, .delete], kind: .incomplete), [.edit, .delete])
+        XCTAssertEqual(EditText.menuActions(allowed: [.manualComplete], kind: .ready), [])
+        XCTAssertEqual(EditText.menuActions(allowed: [.edit, .delete], kind: .gone), [])
+    }
+
+    func testPhotoLayerFollowsThePickStatus() {
+        XCTAssertEqual(DetailPhotoLayer.of(nil, encoding: false), .none)
+        XCTAssertEqual(DetailPhotoLayer.of(PhotoDraftKeep.shared, encoding: false), .none)
+        XCTAssertEqual(DetailPhotoLayer.of(PhotoDraftKeep.shared, encoding: true), .busy)
+        XCTAssertEqual(DetailPhotoLayer.of(PhotoDraftRemoved.shared, encoding: false), .removed)
+        func picked(_ status: PhotoUploadStatus) -> PhotoDraft { PhotoDraftPicked(token: 1, status: status, mediaId: nil, error: nil) }
+        XCTAssertEqual(DetailPhotoLayer.of(picked(.preparing), encoding: false), .busy)
+        XCTAssertEqual(DetailPhotoLayer.of(picked(.uploading), encoding: false), .busy)
+        XCTAssertEqual(DetailPhotoLayer.of(picked(.ready), encoding: false), .ready)
+        XCTAssertEqual(DetailPhotoLayer.of(picked(.failed), encoding: false), .failed)
+        XCTAssertTrue(DetailPhotoLayer.failed.showsPreview)
+        XCTAssertFalse(DetailPhotoLayer.removed.showsPreview)
+    }
+
+    func testNoticeCopy() {
+        let conflict = ClientError(kind: .conflict, code: "WISHLIST_ITEM_STATE_CONFLICT", requestId: nil, currentVersion: nil, retryAfterSeconds: nil, fields: [], reason: nil)
+        let offline = ClientError(kind: .network, code: nil, requestId: nil, currentVersion: nil, retryAfterSeconds: nil, fields: [], reason: nil)
+        let limited = ClientError(kind: .rateLimited, code: "WISHLIST_ITEM_REANALYSIS_RATE_LIMITED", requestId: nil, currentVersion: nil,
+                                  retryAfterSeconds: KotlinLong(value: 30), fields: [], reason: nil)
+        XCTAssertEqual(EditText.notice(.saveFailed, error: conflict).resolve(ko), "지금은 편집할 수 없어요")
+        XCTAssertEqual(EditText.notice(.saveFailed, error: offline).key, "edit.notice.save.offline")
+        XCTAssertEqual(EditText.notice(.saveFailed, error: nil).key, "edit.notice.save.failed")
+        XCTAssertEqual(EditText.notice(.changedElsewhere, error: nil).resolve(ko), "다른 곳에서 바뀐 내용을 불러왔어요. 확인한 뒤 다시 저장해 주세요")
+        XCTAssertEqual(EditText.notice(.photoFailed, error: nil).resolve(ko), "사진을 올리지 못했어요")
+        XCTAssertEqual(EditText.notice(.reanalyzeLimited, error: limited).resolve(ko), "30초 뒤에 다시 분석할 수 있어요")
+        XCTAssertEqual(EditText.notice(.reanalyzeLimited, error: nil).key, "edit.notice.reanalyze.limited")
+        XCTAssertEqual(EditText.notice(.reanalyzeFailed, error: nil).resolve(ko), "다시 분석을 시작하지 못했어요")
+        XCTAssertEqual(EditText.notice(.actionFailed, error: nil).key, "edit.notice.delete.failed")
+    }
+
+    func testFieldErrorTellsMissingFromInvalid() {
+        let empty = ItemDraft(name: "  ", brand: "", category: nil, purpose: nil, photo: PhotoDraftKeep.shared)
+        let filled = ItemDraft(name: "a\nb", brand: "", category: CategoryRef(id: "C1", name: "헤드폰"), purpose: nil, photo: PhotoDraftKeep.shared)
+        XCTAssertEqual(EditText.fieldError(.name, draft: empty), "edit.error.name.required")
+        XCTAssertEqual(EditText.fieldError(.name, draft: filled), "edit.error.text")
+        XCTAssertEqual(EditText.fieldError(.category, draft: empty), "edit.error.category.required")
+        XCTAssertEqual(EditText.fieldError(.category, draft: filled), "edit.error.category.unavailable")
+        XCTAssertEqual(EditText.fieldError(.photo, draft: filled), "edit.error.photo.unavailable")
+    }
+
+    func testDeleteCopyFollowsTheImpact() {
+        XCTAssertEqual(EditText.deleteBullets(purpose: "출퇴근 헤드폰").map { $0.resolve(ko) }, ["‘출퇴근 헤드폰’ 후보에서 빠져요", "되돌릴 수 없어요"])
+        XCTAssertEqual(EditText.deleteBullets(purpose: nil).map { $0.resolve(ko) }, ["되돌릴 수 없어요"])
+        XCTAssertEqual(EditText.deleteHelp(purpose: "출퇴근 헤드폰", remaining: 4).map { $0.resolve(ko) }.joined(separator: " "),
+                       "삭제 뒤 이 목적에는 후보 4개가 남아요. 마지막 후보를 지워도 목적은 남아요. 이미 아카이브한 기록은 바뀌지 않아요.")
+        XCTAssertNil(EditText.deleteHelpEmphasis(purpose: "출퇴근 헤드폰", remaining: 4))
+        // The last candidate: its own first sentence, and the purpose-stays sentence is the emphasis.
+        let last = EditText.deleteHelp(purpose: "출퇴근 헤드폰", remaining: 0).map { $0.resolve(ko) }
+        XCTAssertEqual(last.first, "삭제 뒤 이 목적에는 남는 후보가 없어요.")
+        XCTAssertEqual(EditText.deleteHelpEmphasis(purpose: "출퇴근 헤드폰", remaining: 0).map { last[$0] }, "마지막 후보를 지워도 목적은 남아요.")
+        XCTAssertEqual(EditText.deleteHelp(purpose: nil, remaining: 0).map { $0.resolve(ko) }, ["아직 목적에 연결되지 않은 상품이라 다른 곳은 바뀌지 않아요."])
+    }
+
+    func testDeleteTargetLine() {
+        XCTAssertEqual(EditText.deleteTarget(brand: "소니", name: "WH-1000XM6", host: "a.com", processing: false).resolve(ko), "소니 WH-1000XM6")
+        XCTAssertEqual(EditText.deleteTarget(brand: nil, name: "WH-1000XM6", host: "a.com", processing: false).resolve(ko), "WH-1000XM6")
+        XCTAssertEqual(EditText.deleteTarget(brand: "소니", name: "소니 WH-1000XM6", host: "a.com", processing: false).resolve(ko), "소니 WH-1000XM6")
+        XCTAssertEqual(EditText.deleteTarget(brand: "소니", name: " ", host: "a.com", processing: false).resolve(ko), "a.com")
+        XCTAssertEqual(EditText.deleteTarget(brand: nil, name: nil, host: "29cm.co.kr", processing: true).resolve(ko), "분석 중 · 29cm.co.kr")
+    }
+
+    func testDraftTextSyncKeepsTypingAndTakesOutsideValues() {
+        var sync = DraftTextSync()
+        // The first draft fills the empty field.
+        XCTAssertEqual(sync.incoming("WH-1000XM6", text: ""), "WH-1000XM6")
+        // Typing ahead of the lane: older echoes never replace the text.
+        sync.typed("WH-1000XM6 ")
+        sync.typed("WH-1000XM6 B")
+        XCTAssertNil(sync.incoming("WH-1000XM6 ", text: "WH-1000XM6 B"))
+        XCTAssertNil(sync.incoming("WH-1000XM6 B", text: "WH-1000XM6 B"))
+        // A rebase from elsewhere (409, refresh) is taken.
+        XCTAssertEqual(sync.incoming("WH-1000XM7", text: "WH-1000XM6 B"), "WH-1000XM7")
+    }
+
+    func testPhotoMemoryKeyIsTheImageKeyWhenThereIsOne() throws {
+        let signed = try XCTUnwrap(URL(string: "https://media.example/display/m1?sig=a"))
+        let resigned = try XCTUnwrap(URL(string: "https://media.example/display/m1?sig=b"))
+        let box = CGSize(width: 100, height: 50)
+        let a = RemoteImageLoader.frameKey(signed, frame: box, scale: 3, fill: false, cacheKey: "media:m1")
+        let b = RemoteImageLoader.frameKey(resigned, frame: box, scale: 3, fill: false, cacheKey: "media:m1")
+        XCTAssertEqual(a, "media:m1#300x150#fit")
+        XCTAssertEqual(a, b)
+        // Without a key (or an empty one) the address names the entry, as before C8.
+        XCTAssertEqual(RemoteImageLoader.frameKey(signed, frame: box, scale: 3, fill: true), "\(signed.absoluteString)#300x150#fill")
+        XCTAssertEqual(RemoteImageLoader.frameKey(signed, frame: box, scale: 3, fill: true, cacheKey: ""), "\(signed.absoluteString)#300x150#fill")
+        XCTAssertNil(RemoteImageLoader.frameKey(signed, frame: .zero, scale: 3, fill: true, cacheKey: "media:m1"))
+    }
+}

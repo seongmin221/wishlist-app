@@ -70,6 +70,10 @@ private struct AppShell: View {
         }
         #if DEBUG
         .task {
+            if let c8 = C8DebugScreens.screen {
+                await C8DebugScreens.open(c8, runtime: runtime, navigator: navigator, owners: entryOwners, overlay: overlay)
+                return
+            }
             if let c7 = DebugLaunchHooks.string(of: C7DebugScreens.key, in: ProcessInfo.processInfo.arguments) {
                 await C7DebugScreens.open(c7, runtime: runtime, navigator: navigator, owners: entryOwners)
                 return

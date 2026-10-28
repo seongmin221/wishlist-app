@@ -4,7 +4,8 @@ import SwiftUI
 /// 서버 상품 상세(C4 spec §3, Android `ItemDetailScreen`): 분석 중(FProductProcessing)·완료(FProductDetail)·정보 보완 필요를
 /// 한 화면이 `DetailKinds`로 고른다. Presenter owner는 이 칸의 것(`WLEntryOwners`, pop·replaceTop·계정 떠남에 닫힌다)이고
 /// 처음 한 번 `loadOnce`한다. 당겨서 새로고침(`refreshAndWait`)과 배경에서 돌아옴(`scenePhaseChanged`)이 `refresh()`다.
-/// ⋯ 메뉴는 C8까지 없다(D2).
+/// C8: ⋯ 메뉴(편집·삭제, 분석 중은 삭제만), 그 자리 편집(FProductEdit)·정보 보완 보기/편집(FProductFill/FillEdit),
+/// 삭제·버리기 확인과 안내는 `Features/Edit`(`DetailEditHost`)가 맡는다.
 ///
 /// 상태: 항목 없이 로딩 → 틀만, 항목 없는 오류 → 문구 + 다시 시도(NOT_FOUND는 삭제됨 + 닫기), 항목 있는 오류 → 항목 유지 +
 /// 짧은 안내. 항목·로딩·오류가 모두 없는 Initial(계정 세대가 바뀜)이나 로그인 없는 UNAUTHENTICATED(로그아웃 상태로 복원된
@@ -47,19 +48,29 @@ private struct ItemDetailContent: View {
     var body: some View {
         let item = owner.item
         let error = owner.error
+        let state = owner.state
         let kind = item.map { DetailKinds.shared.of(item: $0) }
         let gone = kind?.kind == .gone
+        let mode = DetailEditMode.of(kind: kind?.kind, editing: state.draft != nil && !gone)
         let sharedSlot = DetailSharedSlot.keeps(photoEntry: viaPhoto, hasItem: item != nil, hasError: error != nil, kind: kind?.kind)
+        let menu = item.flatMap { item in kind.map { EditText.menuActions(allowed: item.allowedActions, kind: $0.kind) } } ?? []
         DetailScaffold(
-            onBack: { nav.pop() },
-            originalUrl: gone ? nil : item?.sourceUrl,
+            onBack: { nav.pop() }, // the back guard turns it into 취소 while editing (DetailEditHost)
+            originalUrl: gone || mode.editing ? nil : item?.sourceUrl,
             notice: notice,
-            refresh: item != nil && !gone ? { await owner.refreshAndWait() } : nil
+            // Kept while editing too (a refresh rebases the draft); switching it off would rebuild the scroll view.
+            refresh: item != nil && !gone ? { await owner.refreshAndWait() } : nil,
+            bottomBar: mode.editing ? AnyView(DetailEditBar(owner: owner)) : nil
         ) {
-            EmptyView()
+            if !mode.editing, !menu.isEmpty { DetailMoreButton(owner: owner, actions: menu) }
         } content: {
             // Card photo → detail photo: one slot view from the first frame on (the flight's target).
-            if sharedSlot { DetailSharedPhoto(imageUrl: item?.product.imageUrl, itemLoaded: item != nil) }
+            if sharedSlot {
+                DetailSharedPhoto(imageUrl: item?.product.imageUrl, itemLoaded: item != nil)
+                    .overlay {
+                        if let item, mode.editing { DetailEditPhotoLayer(owner: owner, item: item, editing: true) }
+                    }
+            }
             if item == nil, let error {
                 if error.kind == .notFound {
                     DetailStatusBlock(message: DetailLine("detail.not.found").resolve(), buttonText: DetailLine("detail.close").resolve()) { nav.pop() }
@@ -74,13 +85,20 @@ private struct ItemDetailContent: View {
                     DetailStatusBlock(message: DetailLine("detail.not.found").resolve(), buttonText: DetailLine("detail.close").resolve()) { nav.pop() }
                 case .processing:
                     ProcessingContent(item: item)
+                case .incomplete:
+                    ProductFillContent(owner: owner, item: item, noticeKey: kind.notice.map(DetailText.noticeKey), editing: mode.editing, showPhoto: !sharedSlot)
                 default:
-                    ProductContent(item: item, noticeKey: kind.notice.map(DetailText.noticeKey), showPhoto: !sharedSlot)
+                    if mode == .edit, let draft = state.draft {
+                        ProductEditContent(owner: owner, item: item, draft: draft, showPhoto: !sharedSlot)
+                    } else {
+                        ProductContent(item: item, noticeKey: kind.notice.map(DetailText.noticeKey), showPhoto: !sharedSlot)
+                    }
                 }
             } else if !sharedSlot {
                 DetailPhotoFrame { EmptyView() }
             }
         }
+        .modifier(DetailEditHost(owner: owner, entryID: entryID, notice: $notice))
         .onAppear { owner.loadOnce(id: itemId) }
         .task(id: owner.shouldClose) {
             if owner.shouldClose { await nav.whenSettled(entryID: entryID) { nav.pop() } }
@@ -120,7 +138,7 @@ private struct ProductContent: View {
     var body: some View {
         let host = DisplayFormat.shared.host(url: item.sourceUrl)
         // 2026-10-04: 1:1 칸(모서리 20) 안 여백 56에 사진을 원래 비율로(보드 FProductDetail). 자리표시는 칸 전체.
-        if showPhoto { DetailPhotoFrame { ProductPhoto(imageUrl: item.product.imageUrl, fill: false, inset: 56) } }
+        if showPhoto { DetailPhotoFrame { ProductPhoto(imageUrl: item.product.imageUrl, imageKey: item.product.imageKey, fill: false, inset: 56) } }
         VStack(alignment: .leading, spacing: WishlistTokens.Space.s20) {
             if let noticeKey { NoticeCard(text: DetailLine(noticeKey).resolve(), host: host) }
             VStack(alignment: .leading, spacing: 0) {
@@ -135,17 +153,7 @@ private struct ProductContent: View {
                     WLText(DetailLine("detail.name.empty").resolve(), DetailStyles.note, color: c.textSecondary)
                         .padding(.top, WishlistTokens.Space.s4)
                 }
-                if let price = item.product.price?.canonical, formatPrice(price, currency: item.product.currency) != nil {
-                    PriceText(amountText: price, currency: item.product.currency, style: DetailStyles.price)
-                        .padding(.top, 10)
-                    if let checked = item.product.metadataCheckedAt {
-                        DetailMinuteClock { now in
-                            let time = DisplayFormat.shared.relative(from: checked, now: DetailClock.instant(now), utcOffsetSeconds: DetailClock.utcOffset)
-                            WLText(DetailText.priceCheckedText(time).resolve(), DetailStyles.priceNote, color: c.textSecondary)
-                        }
-                        .padding(.top, WishlistTokens.Space.s4)
-                    }
-                }
+                DetailPriceLines(item: item)
             }
             InfoCard(item: item)
             SavedLine(item: item)
@@ -161,10 +169,33 @@ private struct ProductContent: View {
     }
 }
 
+/// 가격(위 10) + "N일 전 확인한 가격이에요…"(위 4). 가격이 없으면 그리지 않는다.
+struct DetailPriceLines: View {
+    let item: WishlistItem
+
+    @Environment(\.wlColors) private var c
+
+    var body: some View {
+        if let price = item.product.price?.canonical, formatPrice(price, currency: item.product.currency) != nil {
+            PriceText(amountText: price, currency: item.product.currency, style: DetailStyles.price)
+                .padding(.top, 10)
+            if let checked = item.product.metadataCheckedAt {
+                DetailMinuteClock { now in
+                    let time = DisplayFormat.shared.relative(from: checked, now: DetailClock.instant(now), utcOffsetSeconds: DetailClock.utcOffset)
+                    WLText(DetailText.priceCheckedText(time).resolve(), DetailStyles.priceNote, color: c.textSecondary)
+                }
+                .padding(.top, WishlistTokens.Space.s4)
+            }
+        }
+    }
+}
+
 /// 정보 보완 안내 한 줄(보드 FProductFill 카드): 실패색 경고 타일 44 + 15/700 문장 + 12 host. "다시 분석"은 C8(D10).
-private struct NoticeCard: View {
+struct NoticeCard<Trailing: View>: View {
     let text: String
     let host: String
+    /// C8 FProductFill: `다시 분석` at the card's end (view mode, REANALYZE allowed).
+    @ViewBuilder var trailing: () -> Trailing
 
     @Environment(\.wlColors) private var c
     @Environment(\.colorScheme) private var scheme
@@ -178,10 +209,18 @@ private struct NoticeCard: View {
                 WLText(host, .label, color: c.textSecondary, maxLines: 1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            trailing()
         }
         .padding(WishlistTokens.Space.s16)
         .background(c.card, in: RoundedRectangle(cornerRadius: WishlistTokens.Radius.l, style: .continuous))
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
+    }
+}
+
+extension NoticeCard where Trailing == EmptyView {
+    init(text: String, host: String) {
+        self.init(text: text, host: host) { EmptyView() }
     }
 }
 
@@ -251,7 +290,7 @@ struct PurposeColorDot: View {
 }
 
 /// "방금 저장"·"오늘 저장"·"M월 d일 저장"(1분마다 다시 잰다).
-private struct SavedLine: View {
+struct SavedLine: View {
     let item: WishlistItem
 
     @Environment(\.wlColors) private var c
