@@ -87,7 +87,7 @@ private fun Image.pixels() = PhotoPixels(width, height)
  * - [imageUrl]이 null이면(항목을 아직 받는 중) handoff 이미지만 그린다.
  */
 @Composable
-internal fun DetailSharedPhoto(imageUrl: String?, itemLoaded: Boolean, sourceKey: String) {
+internal fun DetailSharedPhoto(imageUrl: String?, itemLoaded: Boolean, sourceKey: String, cacheKey: String? = null) {
     val context = LocalContext.current
     val handoff = LocalPhotoHandoff.current
     val nav = LocalWLNavigator.current
@@ -135,7 +135,7 @@ internal fun DetailSharedPhoto(imageUrl: String?, itemLoaded: Boolean, sourceKey
             if (url != null) {
                 // Built once per address (letting go of the handoff must not reload); holds the key, not the bitmap.
                 val request = remember(url) {
-                    ImageRequest.Builder(context).data(url).placeholderMemoryCacheKey(held?.memoryCacheKey).build()
+                    ImageRequest.Builder(context).data(url).withCacheKey(cacheKey).placeholderMemoryCacheKey(held?.memoryCacheKey).build()
                 }
                 AsyncImage(
                     model = request,

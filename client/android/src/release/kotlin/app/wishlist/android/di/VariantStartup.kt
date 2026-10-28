@@ -14,4 +14,7 @@ internal object VariantStartup {
 
     @Suppress("UNUSED_PARAMETER")
     fun onMainLaunch(runtime: SharedRuntime, intent: Intent, scope: CoroutineScope) = Unit
+
+    @Suppress("UNUSED_PARAMETER")
+    fun onNavigator(navigator: app.wishlist.android.navigation.WLNavigator) = Unit
 }

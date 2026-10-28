@@ -25,6 +25,8 @@ import androidx.compose.ui.unit.dp
 import app.wishlist.android.designsystem.LocalWLColors
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
+import coil3.request.ImageRequest
+import androidx.compose.ui.platform.LocalContext
 import java.net.URI
 
 /** 상품 사진을 무엇으로 그릴지. 주소가 쓸 만하면 Remote, 아니면 Placeholder(D9). */
@@ -65,6 +67,8 @@ internal fun PhotoPlaceholder(modifier: Modifier) {
  * 주소가 없거나 로딩·실패이면 카드색 면 + 중립 상품 아이콘. 장식이라 접근성 설명은 부모가 붙인다.
  * 사진은 `contentScale`로 그린다(기본 Crop: 칸을 채운다). 상세처럼 사진을 원래 비율로 여백 안에 넣을 때는 `Fit`과
  * `imagePadding`을 준다. 자리표시는 여백 없이 칸 전체에 그대로 남고, 사진이 그려진 뒤에만 사라진다.
+ * `cacheKey`(C8, `ProductSnapshot.imageKey`)가 있으면 Coil memory·disk cache key로 쓴다: 사용자 사진의 서명 URL이 응답마다
+ * 바뀌어도 같은 사진으로 읽는다.
  */
 @Composable
 fun ProductPhoto(
@@ -72,6 +76,7 @@ fun ProductPhoto(
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
     imagePadding: Dp = 0.dp,
+    cacheKey: String? = null,
 ) {
     when (val source = photoSourceFor(imageUrl)) {
         PhotoSource.Placeholder -> PhotoPlaceholder(modifier)
@@ -79,8 +84,10 @@ fun ProductPhoto(
             var loaded by remember(source.url) { mutableStateOf(false) }
             Box(modifier) {
                 if (!loaded) PhotoPlaceholder(Modifier.fillMaxSize())
+                val context = LocalContext.current
+                val model = remember(source.url, cacheKey) { photoRequest(context, source.url, cacheKey) }
                 AsyncImage(
-                    model = source.url,
+                    model = model,
                     contentDescription = null,
                     modifier = Modifier.fillMaxSize().padding(imagePadding),
                     contentScale = contentScale,
@@ -90,3 +97,11 @@ fun ProductPhoto(
         }
     }
 }
+
+/** A photo request keyed by [cacheKey] (memory and disk) when there is one, else Coil's default URL key. */
+internal fun photoRequest(context: android.content.Context, url: String, cacheKey: String?): ImageRequest =
+    ImageRequest.Builder(context).data(url).withCacheKey(cacheKey).build()
+
+/** C8: the stable image key of `ProductSnapshot.imageKey` as Coil's memory and disk cache key. */
+internal fun ImageRequest.Builder.withCacheKey(cacheKey: String?): ImageRequest.Builder =
+    if (cacheKey == null) this else memoryCacheKey(cacheKey).diskCacheKey(cacheKey)

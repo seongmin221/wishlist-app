@@ -210,7 +210,7 @@ private fun CarouselItem(group: HomeActionGroup, item: WishlistItem, onClick: ()
                 WLText(stringResource(R.string.home_preview_no_photo), WLType.label, color = c.textSecondary)
             }
         } else {
-            ProductPhoto(item.product.imageUrl, Modifier.size(92.dp).clip(shape))
+            ProductPhoto(item.product.imageUrl, Modifier.size(92.dp).clip(shape), cacheKey = item.product.imageKey)
         }
         WLText(keepAllBreaks(name), WLType.body.copy(fontSize = 13.sp, lineHeight = 1.35.em), color = if (fallback != null) c.textSecondary else c.text,
             maxLines = 2, overflow = TextOverflow.Ellipsis)

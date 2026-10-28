@@ -45,8 +45,19 @@ data class WLDialogSpec(
     val icon: (@Composable () -> Unit)? = null,
     val onDismissed: () -> Unit = {},
     val onDropped: () -> Unit = {},
+    /** C8: drawn right of the title (FProductDeleteConfirm `?`). */
+    val titleAction: (@Composable () -> Unit)? = null,
+    /** C8: drawn under the bullets; it may follow state while the dialog is open (a help box, a loading line). */
+    val body: (@Composable () -> Unit)? = null,
+    /** C8: the confirm button's state while open, read in composition (a command waiting for its answer). */
+    val confirmState: @Composable () -> WLDialogConfirm = { WLDialogConfirm.Ready },
+    /** C8: confirm calls [onConfirm] and leaves the dialog open; the caller closes it with `dismissDialog` when its command ends. */
+    val keepOpenOnConfirm: Boolean = false,
     val onConfirm: () -> Unit,
 )
+
+/** The confirm button of a [WLDialogSpec]: ready, not yet possible (dimmed), or waiting (progress; cancel is locked too). */
+enum class WLDialogConfirm { Ready, Disabled, Loading }
 
 /** 확인창 대상 줄(보드 삭제 확인): 묶음 면 위 썸네일 44 + 15/700 이름. */
 data class WLDialogTarget(val text: String, val thumbnail: @Composable () -> Unit)
@@ -231,6 +242,11 @@ class OverlayHostState {
     /** 확인창의 확인 버튼. 닫기를 시작할 수 있을 때만(=한 번만) `onConfirm`을 부른다. */
     internal fun confirm(id: Long): Boolean {
         val entry = entries.firstOrNull { it.id == id } as? DialogEntry ?: return false
+        if (entry.spec.keepOpenOnConfirm) {
+            if (isAnimating || entries.lastOrNull()?.id != id) return false
+            entry.spec.onConfirm()
+            return true
+        }
         if (!requestDismiss(id)) return false
         entry.spec.onConfirm()
         return true

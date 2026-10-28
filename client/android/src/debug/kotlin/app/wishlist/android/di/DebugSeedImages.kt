@@ -15,6 +15,10 @@ import coil3.decode.DataSource
 import coil3.fetch.FetchResult
 import coil3.fetch.Fetcher
 import coil3.fetch.ImageFetchResult
+import coil3.fetch.SourceFetchResult
+import coil3.decode.ImageSource
+import app.wishlist.android.WishlistApplication
+import okio.Buffer
 import coil3.request.Options
 import coil3.Uri
 import kotlinx.coroutines.delay
@@ -25,14 +29,21 @@ import java.io.IOException
  * `DebugControls.seedLongCategory`) without a network, so the 120-item list shows the D10 cases:
  * `/tall/` is a 1:4 photo, `/slow/` a square that comes after 5 s (past the 3 s skeleton timeout),
  * anything else on that host fails. Other hosts go to the normal network fetcher.
+ *
+ * C8: the Fake photo display URLs (`https://media.wishlist.invalid/display/{id}`) answer the bytes the Fake
+ * object store kept for that upload (`DebugControls.fakeMediaBytes`); an unknown or not-ready photo fails.
  */
 internal object DebugSeedImages {
     const val HOST = "seed.wishlist.invalid"
+    const val MEDIA_HOST = "media.wishlist.invalid"
     private const val SLOW_MS = 5_000L
 
     fun install(context: Context) {
         SingletonImageLoader.setSafe {
-            ImageLoader.Builder(context).components { add(Factory()) }.eventListener(ImageEvents).build()
+            ImageLoader.Builder(context).components {
+                add(Factory())
+                add(MediaFactory(context.applicationContext))
+            }.eventListener(ImageEvents).build()
         }
     }
 
@@ -55,6 +66,23 @@ internal object DebugSeedImages {
     private class Factory : Fetcher.Factory<Uri> {
         override fun create(data: Uri, options: Options, imageLoader: ImageLoader): Fetcher? =
             if (data.authority == HOST) SeedFetcher(data.path.orEmpty()) else null
+    }
+
+    private class MediaFactory(private val app: Context) : Fetcher.Factory<Uri> {
+        override fun create(data: Uri, options: Options, imageLoader: ImageLoader): Fetcher? =
+            if (data.authority == MEDIA_HOST) MediaFetcher(app, data.toString(), options) else null
+    }
+
+    private class MediaFetcher(private val app: Context, private val url: String, private val options: Options) : Fetcher {
+        override suspend fun fetch(): FetchResult {
+            val runtime = (app as WishlistApplication).runtime
+            val bytes = runtime.debugControls()?.fakeMediaBytes(url) ?: throw IOException("no fake media for $url")
+            return SourceFetchResult(
+                source = ImageSource(Buffer().write(bytes), options.fileSystem),
+                mimeType = "image/jpeg",
+                dataSource = DataSource.MEMORY,
+            )
+        }
     }
 
     private class SeedFetcher(private val path: String) : Fetcher {

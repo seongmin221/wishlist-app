@@ -2,7 +2,9 @@ package app.wishlist.android.feature.detail
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -51,6 +53,20 @@ import app.wishlist.android.designsystem.WLLineIcon
 import app.wishlist.android.designsystem.WLText
 import app.wishlist.android.designsystem.WLType
 import app.wishlist.android.designsystem.WishlistTokens
+import app.wishlist.android.designsystem.WLCircleButton
+import app.wishlist.android.designsystem.overlay.LocalOverlayHostState
+import app.wishlist.android.designsystem.overlay.WLMenuItem
+import app.wishlist.android.designsystem.overlay.rememberWLMenuAnchor
+import app.wishlist.android.designsystem.overlay.wlAnchor
+import app.wishlist.android.feature.edit.EditBar
+import app.wishlist.android.feature.edit.EditInfoCard
+import app.wishlist.android.feature.edit.EditPhotoLayer
+import app.wishlist.android.feature.edit.EditText
+import app.wishlist.android.feature.edit.EditTextFields
+import app.wishlist.android.feature.edit.FillContent
+import app.wishlist.android.feature.edit.ItemEditHost
+import app.wishlist.android.feature.edit.MenuAction
+import app.wishlist.android.feature.edit.rememberItemEditHost
 import app.wishlist.android.feature.home.resolve
 import app.wishlist.android.navigation.LocalWLEntryViewModelStoreOwner
 import app.wishlist.android.navigation.LocalWLNavigator
@@ -86,7 +102,11 @@ internal fun rememberMinuteClock(): Instant {
 /**
  * 서버 상품 상세(C4 spec §3): 분석 중(FProductProcessing)·완료(FProductDetail)·정보 보완 필요를 한 화면이 [DetailKinds]로
  * 고른다. Presenter owner는 이 칸의 ViewModelStore에 있고(pop·replaceTop·계정 떠남에 닫힌다) 처음 한 번 `load`한다.
- * 당겨서 새로고침과 두 번째 이후 resume(다른 앱에서 돌아옴)이 `refresh()`다. ⋯ 메뉴는 C8까지 없다(D2).
+ * 당겨서 새로고침과 두 번째 이후 resume(다른 앱에서 돌아옴)이 `refresh()`다.
+ *
+ * C8: ⋯ 메뉴(편집 · 삭제, 분석 중은 삭제만)와 그 자리 편집(FProductEdit), 정보 보완 보기·편집(FProductFill/FillEdit),
+ * 삭제 확인·변경 버리기 확인·카테고리/목적 시트·사진 선택은 [rememberItemEditHost]가 잇는다. 편집 중에는 뒤로·취소가
+ * `cancelEdit()`(바뀐 값이 있으면 확인창), 하단 바가 취소·저장이다. 삭제되면(`deleted`) 화면을 닫는다.
  *
  * 상태: 항목 없이 로딩 → 틀만, 항목 없는 오류 → 문구 + 다시 시도(NOT_FOUND는 삭제됨 + 닫기), 항목 있는 오류 → 항목 유지 + 짧은 안내.
  * 항목·로딩·오류가 모두 없는 Initial(계정 세대가 바뀜)이나 로그인 없는 UNAUTHENTICATED(로그아웃 상태로 복원된 스택)는 바로 닫는다.
@@ -125,22 +145,70 @@ internal fun ItemDetailScreen(route: ItemDetailRoute, sourceKey: String?) {
 
     val item = state.item
     val error = state.error
-    // Each refresh that fails while an item is shown brings the short line back.
-    val failures = remember(owner) { mutableIntStateOf(0) }
-    LaunchedEffect(state) { if (owner.takeRefreshNotice(state)) failures.intValue++ }
-    val notice = rememberBriefNotice(failures.intValue.takeIf { it > 0 }, error?.let { stringResource(DetailText.errorText(it)) }.orEmpty())
+    val edit = rememberItemEditHost(owner, state)
+    val presenter = owner.presenter
+    val draft = state.draft
+    LaunchedEffect(state.deleted) { if (state.deleted) nav.whenSettled(route) { pop() } }
+    // Each refresh that fails while an item is shown brings the short line back; C8 notices share the line.
+    val briefSeq = remember(owner) { mutableIntStateOf(0) }
+    val briefText = remember(owner) { mutableStateOf("") }
+    val refreshText = error?.let { stringResource(DetailText.errorText(it)) }.orEmpty()
+    LaunchedEffect(state) {
+        if (owner.takeRefreshNotice(state)) {
+            briefText.value = refreshText
+            briefSeq.intValue++
+        }
+    }
+    LaunchedEffect(edit.notice) {
+        edit.notice?.let {
+            briefText.value = it.second
+            briefSeq.intValue++
+        }
+    }
+    val notice = rememberBriefNotice(briefSeq.intValue.takeIf { it > 0 }, briefText.value)
     val close = { nav.pop(); Unit }
     val kind = item?.let { DetailKinds.of(it) }
     val sharedSlot = keepsSharedPhotoSlot(photoKey != null, item != null, error != null, kind?.kind)
+    val overlay = LocalOverlayHostState.current
+    val cancelEdit = presenter::cancelEdit
+    BackHandler(enabled = draft != null && !overlay.isShowing) { cancelEdit() }
+    val menuAnchor = rememberWLMenuAnchor()
+    val menuActions = item?.takeIf { draft == null && !state.deleted && kind?.kind != DetailKind.GONE }
+        ?.let { EditText.menuActions(it, processing = kind?.kind == DetailKind.PROCESSING) }.orEmpty()
+    val editText = stringResource(R.string.edit_menu_edit)
+    val deleteText = stringResource(R.string.edit_menu_delete)
 
     DetailScaffold(
-        onBack = close,
+        onBack = if (draft != null) cancelEdit else close,
         originalUrl = item?.sourceUrl?.takeIf { kind?.kind != DetailKind.GONE },
+        more = if (menuActions.isEmpty()) null else {
+            {
+                WLCircleButton(WLLineIcon.More, stringResource(R.string.detail_more), modifier = Modifier.wlAnchor(menuAnchor), onClick = {
+                    menuAnchor.boundsInWindow()?.let { bounds ->
+                        overlay.showMenu(bounds, menuActions.map { action ->
+                            when (action) {
+                                MenuAction.EDIT -> WLMenuItem(editText, icon = { WLIcon(WLLineIcon.Pen, size = 18.dp) }) { presenter.startEdit() }
+                                MenuAction.DELETE -> WLMenuItem(deleteText, icon = { WLIcon(WLLineIcon.Trash, size = 18.dp) }) { presenter.requestDelete() }
+                            }
+                        })
+                    }
+                })
+            }
+        },
         notice = notice,
-        refresh = if (item != null && kind?.kind != DetailKind.GONE) DetailRefresh(state.loading, owner::refresh) else null,
+        // Kept while editing (only inert): dropping the pull-to-refresh box would rebuild the body, shared photo slot included.
+        refresh = if (item != null && kind?.kind != DetailKind.GONE) {
+            DetailRefresh(state.loading && draft == null, if (draft == null) owner::refresh else ({ }))
+        } else null,
+        bottom = if (draft != null) { { EditBar(state.saving, onCancel = cancelEdit, onSave = presenter::save) } } else null,
     ) {
         // Card photo → detail photo: one slot node from the first frame on (the shared element's target).
-        if (sharedSlot && photoKey != null) PhotoFrame { DetailSharedPhoto(item?.product?.imageUrl, itemLoaded = item != null, sourceKey = photoKey) }
+        if (sharedSlot && photoKey != null) PhotoFrame {
+            DetailSharedPhoto(item?.product?.imageUrl, itemLoaded = item != null, sourceKey = photoKey, cacheKey = item?.product?.imageKey)
+            if (draft != null) {
+                EditPhotoLayer(draft.photo, edit.pick, !state.saving, edit.photoAnchor, edit.changePhoto, presenter::retryPhoto, presenter::revertPhoto)
+            }
+        }
         when {
             item == null && error != null -> if (error.kind == ErrorKind.NOT_FOUND) {
                 DetailStatusBlock(stringResource(R.string.detail_not_found), stringResource(R.string.detail_close), close)
@@ -151,7 +219,10 @@ internal fun ItemDetailScreen(route: ItemDetailRoute, sourceKey: String?) {
             kind?.kind == DetailKind.GONE ->
                 DetailStatusBlock(stringResource(R.string.detail_not_found), stringResource(R.string.detail_close), close)
             kind?.kind == DetailKind.PROCESSING -> ProcessingContent(item)
-            else -> ProductContent(item, kind?.notice?.let { DetailText.noticeText(it) }, showPhoto = !sharedSlot)
+            kind?.kind == DetailKind.INCOMPLETE -> FillContent(
+                item, kind.notice?.let { DetailText.noticeText(it) } ?: R.string.detail_incomplete_info, state, edit, showPhoto = !sharedSlot,
+            )
+            else -> ProductContent(item, kind?.notice?.let { DetailText.noticeText(it) }, showPhoto = !sharedSlot, state = state, edit = edit)
         }
     }
 }
@@ -163,7 +234,7 @@ internal fun shouldClose(state: ItemDetailState, seenWork: Boolean): Boolean =
 
 /** 사진 칸: 좌우 20, 정사각, 모서리 20, 카드색. */
 @Composable
-private fun PhotoFrame(content: @Composable () -> Unit) {
+internal fun PhotoFrame(content: @Composable BoxScope.() -> Unit) {
     Box(
         Modifier
             .padding(horizontal = WishlistTokens.Space.screenMargin)
@@ -175,30 +246,43 @@ private fun PhotoFrame(content: @Composable () -> Unit) {
     ) { content() }
 }
 
-/** FProductDetail: 사진 → (안내) 브랜드·이름·가격 묶음 → 정보 카드 → 저장 시점(간격 20). */
+/**
+ * FProductDetail: 사진 → (안내) 브랜드·이름·가격 묶음 → 정보 카드 → 저장 시점(간격 20).
+ * 편집 중(FProductEdit)에는 같은 자리에서 브랜드·이름이 밑줄 입력이 되고 정보 카드 줄이 시트를 연다(가격·저장 시점은 그대로).
+ */
 @Composable
-private fun ProductContent(item: WishlistItem, noticeRes: Int?, showPhoto: Boolean) {
+private fun ProductContent(item: WishlistItem, noticeRes: Int?, showPhoto: Boolean, state: ItemDetailState, edit: ItemEditHost) {
     val c = LocalWLColors.current
     val now = rememberMinuteClock()
+    val draft = state.draft
+    val presenter = edit.presenter
     // 2026-10-04: 1:1 칸(모서리 20) 안 여백 56에 사진을 원래 비율로(보드 FProductDetail). 자리표시는 칸 전체.
-    if (showPhoto) PhotoFrame { ProductPhoto(item.product.imageUrl, Modifier.fillMaxSize(), contentScale = ContentScale.Fit, imagePadding = 56.dp) }
+    if (showPhoto) PhotoFrame {
+        ProductPhoto(item.product.imageUrl, Modifier.fillMaxSize(), contentScale = ContentScale.Fit, imagePadding = 56.dp, cacheKey = item.product.imageKey)
+        if (draft != null) EditPhotoLayer(draft.photo, edit.pick, !state.saving, edit.photoAnchor, edit.changePhoto, presenter::retryPhoto, presenter::revertPhoto)
+    }
     Column(
         Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp),
         verticalArrangement = Arrangement.spacedBy(WishlistTokens.Space.s20),
     ) {
         if (noticeRes != null) NoticeCard(stringResource(noticeRes), DisplayFormat.host(item.sourceUrl))
         Column {
-            item.product.brand?.takeIf { it.isNotBlank() }?.let {
-                WLText(it, DetailStyles.brand, maxLines = 1)
-                Spacer(Modifier.height(WishlistTokens.Space.s8))
-            }
-            val name = item.product.name?.takeIf { it.isNotBlank() }
-            if (name != null) {
-                WLText(name, DetailStyles.name)
+            if (draft != null) {
+                EditTextFields(draft, edit.editKey, edit.reseedKey, enabled = !state.saving, errors = state.fieldErrors,
+                    onBrand = presenter::setBrand, onName = presenter::setName)
             } else {
-                WLText(DisplayFormat.host(item.sourceUrl), DetailStyles.name)
-                Spacer(Modifier.height(WishlistTokens.Space.s4))
-                WLText(stringResource(R.string.detail_name_empty), DetailStyles.note, color = c.textSecondary)
+                item.product.brand?.takeIf { it.isNotBlank() }?.let {
+                    WLText(it, DetailStyles.brand, maxLines = 1)
+                    Spacer(Modifier.height(WishlistTokens.Space.s8))
+                }
+                val name = item.product.name?.takeIf { it.isNotBlank() }
+                if (name != null) {
+                    WLText(name, DetailStyles.name)
+                } else {
+                    WLText(DisplayFormat.host(item.sourceUrl), DetailStyles.name)
+                    Spacer(Modifier.height(WishlistTokens.Space.s4))
+                    WLText(stringResource(R.string.detail_name_empty), DetailStyles.note, color = c.textSecondary)
+                }
             }
             val price = item.product.price?.canonical
             if (price != null && formatPrice(price, item.product.currency) != null) {
@@ -211,14 +295,18 @@ private fun ProductContent(item: WishlistItem, noticeRes: Int?, showPhoto: Boole
                 }
             }
         }
-        InfoCard(item)
+        if (draft != null) {
+            EditInfoCard(draft, enabled = !state.saving, errors = state.fieldErrors, onCategory = edit.openCategory, onPurpose = edit.openPurpose)
+        } else {
+            InfoCard(item)
+        }
         SavedLine(item, now)
     }
 }
 
 /** 정보 보완 안내 한 줄(보드 FProductFill 카드): 실패색 경고 타일 44 + 15/700 문장 + 12 host. */
 @Composable
-private fun NoticeCard(text: String, host: String) {
+internal fun NoticeCard(text: String, host: String, action: (@Composable () -> Unit)? = null) {
     val c = LocalWLColors.current
     val dark = LocalWLDark.current
     val (surface, icon) = if (dark) WishlistTokens.Status.Dark.failedSurface to WishlistTokens.Status.Dark.failedIcon else WishlistTokens.Status.Light.failedSurface to WishlistTokens.Status.Light.failedIcon
@@ -232,6 +320,7 @@ private fun NoticeCard(text: String, host: String) {
             WLText(text, DetailStyles.infoValue)
             WLText(host, WLType.label, color = c.textSecondary, maxLines = 1)
         }
+        action?.invoke()
     }
 }
 
@@ -290,7 +379,7 @@ private fun InfoRow(label: String, value: @Composable () -> Unit) {
 }
 
 @Composable
-private fun SavedLine(item: WishlistItem, now: Instant) {
+internal fun SavedLine(item: WishlistItem, now: Instant) {
     val label = DisplayFormat.saved(item.savedAt, now, ::deviceUtcOffsetSeconds)
     WLText(DetailText.savedText(label).resolve(), DetailStyles.caption, color = LocalWLColors.current.textSecondary, maxLines = 1)
 }

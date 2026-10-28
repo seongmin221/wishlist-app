@@ -52,7 +52,15 @@ fun WLConfirmDialogCard(spec: WLDialogSpec, onCancel: () -> Unit, onConfirm: () 
     ) {
         WLOnSheet {
             spec.icon?.invoke()
-            WLText(spec.title, WLSheetTitleStyle, color = c.text)
+            val action = spec.titleAction
+            if (action == null) {
+                WLText(spec.title, WLSheetTitleStyle, color = c.text)
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    WLText(spec.title, WLSheetTitleStyle, Modifier.weight(1f), color = c.text)
+                    action()
+                }
+            }
             spec.target?.let { target ->
                 Row(
                     Modifier
@@ -76,6 +84,8 @@ fun WLConfirmDialogCard(spec: WLDialogSpec, onCancel: () -> Unit, onConfirm: () 
                     }
                 }
             }
+            spec.body?.invoke()
+            val confirm = spec.confirmState()
             WLButtonPair(
                 cancelText = spec.cancelText,
                 primaryText = spec.confirmText,
@@ -83,6 +93,9 @@ fun WLConfirmDialogCard(spec: WLDialogSpec, onCancel: () -> Unit, onConfirm: () 
                 onCancel = onCancel,
                 onPrimary = onConfirm,
                 modifier = Modifier.padding(top = 4.dp),
+                cancelEnabled = confirm != WLDialogConfirm.Loading,
+                primaryEnabled = confirm == WLDialogConfirm.Ready,
+                primaryLoading = confirm == WLDialogConfirm.Loading,
             )
         }
     }

@@ -70,7 +70,11 @@ enum class WLLineIcon(private vararg val d: String, val stroke: Float = 1.8f, va
     // C7 연속 처리(FHomeReviewFlow 보류·확정, FHomeFillFlow 대표 이미지).
     ArrowLeft("M19 12H5M11 6l-6 6 6 6"),
     ArrowRight("M5 12h14M13 6l6 6-6 6"),
-    Image(rect(3f, 5f, 18f, 14f, 3f), circle(9f, 11f, 2f), "M21 16l-5-5-8 8");
+    Image(rect(3f, 5f, 18f, 14f, 3f), circle(9f, 11f, 2f), "M21 16l-5-5-8 8"),
+
+    // C8 상품 편집(FProductEdit `사진 변경`, FProductDeleteConfirm `?`).
+    Camera("M4 8h3l2-3h6l2 3h3v11H4z", circle(12f, 13f, 3.5f)),
+    Help(circle(12f, 12f, 9f), "M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17h.01");
 
     // 처음 그릴 때 만든다(JVM 단위 테스트에서 enum 값만 다룰 때 android Path를 만들지 않는다).
     internal val path by lazy { PathParser().parsePathString(d.joinToString("")).toPath() }

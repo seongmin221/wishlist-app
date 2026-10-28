@@ -1,10 +1,15 @@
 package app.wishlist.android.feature.detail
 
+import android.content.ContentResolver
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import app.wishlist.shared.core.ClientError
+import app.wishlist.android.feature.edit.PhotoPick
+import app.wishlist.android.feature.edit.PhotoPicks
 import app.wishlist.shared.di.SharedRuntime
 import app.wishlist.shared.presentation.ItemDetailPresenter
 import app.wishlist.shared.presentation.ItemDetailState
@@ -15,9 +20,18 @@ import kotlinx.coroutines.flow.StateFlow
  * configuration changes and closes it in [onCleared], i.e. when the screen's ViewModelStore is
  * cleared for good. C4's detail screen collects [state] on the main thread and forwards intents.
  */
-class ItemDetailPresenterOwner(private val presenter: ItemDetailPresenter) : ViewModel() {
+class ItemDetailPresenterOwner(val presenter: ItemDetailPresenter) : ViewModel() {
     /** Thread-safe; repository work runs on the runtime's background dispatcher. */
     val state: StateFlow<ItemDetailState> get() = presenter.state
+
+    /** C8: the picked photo's local preview and its JPEG re-encode (off the main thread, outlives a rotation). */
+    private val photos = PhotoPicks(viewModelScope) { presenter.pickPhoto(it) }
+    internal val photoPick: StateFlow<PhotoPick> get() = photos.state
+
+    internal fun pickPhoto(resolver: ContentResolver, uri: Uri) = photos.pick(resolver, uri)
+
+    /** The preview is dropped when the draft no longer shows a pick (revert, remove, cancel, save). */
+    fun forgetPhoto() = photos.forget()
 
     fun load(id: String) = presenter.load(id)
 
@@ -51,6 +65,7 @@ class ItemDetailPresenterOwner(private val presenter: ItemDetailPresenter) : Vie
     }
 
     override fun onCleared() {
+        photos.forget()
         presenter.close()
     }
 
