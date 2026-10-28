@@ -82,7 +82,7 @@ internal fun discardSpec(presenter: ItemDetailPresenter, t: EditDialogTexts): WL
  * box, 취소 · red 삭제. It follows `ItemDetailState.delete` while open: LOADING_IMPACT shows a loading line
  * and 삭제 waits; DELETING keeps the dialog with progress on 삭제 (closed by the screen when the delete ends).
  */
-internal fun deleteSpec(presenter: ItemDetailPresenter, t: EditDialogTexts): WLDialogSpec {
+internal fun deleteSpec(presenter: ItemDetailPresenter, t: EditDialogTexts, onConfirmed: () -> Unit = {}): WLDialogSpec {
     val help = mutableStateOf(false)
     return WLDialogSpec(
         title = t.deleteTitle,
@@ -101,9 +101,14 @@ internal fun deleteSpec(presenter: ItemDetailPresenter, t: EditDialogTexts): WLD
             }
         },
         keepOpenOnConfirm = true,
+        // ITEM-05 on its way: back and the scrim do not close the dialog; the screen closes it when the delete ends.
+        dismissBlocked = { presenter.state.value.delete?.phase == DeletePhase.DELETING },
         onDismissed = presenter::dismissDelete,
         onDropped = presenter::dismissDelete,
-        onConfirm = presenter::confirmDelete,
+        onConfirm = {
+            onConfirmed()
+            presenter.confirmDelete()
+        },
     )
 }
 

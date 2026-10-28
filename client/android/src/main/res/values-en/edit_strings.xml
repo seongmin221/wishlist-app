@@ -56,4 +56,5 @@
     <string name="purpose_sheet_create">New purpose</string>
     <string name="purpose_sheet_unlink">Unlink purpose</string>
     <string name="purpose_sheet_back">Back to purposes</string>
+    <string name="edit_notice_delete_impact_failed">Couldn\'t load what deleting changes</string>
 </resources>

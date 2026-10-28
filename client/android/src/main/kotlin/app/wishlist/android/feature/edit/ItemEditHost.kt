@@ -115,11 +115,20 @@ internal fun rememberItemEditHost(owner: ItemDetailPresenterOwner, state: ItemDe
     // Confirmations follow the presenter state (also after a rotation).
     val texts = rememberEditDialogTexts()
     val discard = remember(presenter, texts) { discardSpec(presenter, texts) }
-    val delete = remember(presenter, texts) { deleteSpec(presenter, texts) }
+    // Whether the user pressed 삭제 in the open dialog: an ACTION_FAILED before that is the impact read failing.
+    val deleteConfirmed = remember { DeleteConfirmed() }
+    val delete = remember(presenter, texts) { deleteSpec(presenter, texts) { deleteConfirmed.value = true } }
     val asksDiscard = state.discardPrompt && state.draft != null
     LaunchedEffect(asksDiscard) { if (asksDiscard) overlay.showDialogWhenPossible(discard) else overlay.dismissDialog(discard) }
     val asksDelete = state.delete != null && !state.deleted
-    LaunchedEffect(asksDelete) { if (asksDelete) overlay.showDialogWhenPossible(delete) else overlay.dismissDialog(delete) }
+    LaunchedEffect(asksDelete) {
+        if (asksDelete) {
+            deleteConfirmed.value = false
+            overlay.showDialogWhenPossible(delete)
+        } else {
+            overlay.dismissDialog(delete)
+        }
+    }
     DisposableEffect(overlay, discard, delete) {
         onDispose {
             overlay.dismissDialog(discard)
@@ -132,7 +141,7 @@ internal fun rememberItemEditHost(owner: ItemDetailPresenterOwner, state: ItemDe
     var noticeText by remember { mutableStateOf<String?>(null) }
     var reseedKey by remember { mutableIntStateOf(0) }
     val noticeKind = state.notice
-    val resolved = noticeKind?.let { EditText.notice(it, state.noticeError, editing = state.draft != null).resolve() }
+    val resolved = noticeKind?.let { EditText.notice(it, state.noticeError, editing = state.draft != null, deleteConfirmed = deleteConfirmed.value).resolve() }
     LaunchedEffect(noticeKind, state.noticeError) {
         if (noticeKind == null || resolved == null) return@LaunchedEffect
         if (noticeKind == DetailNoticeKind.CHANGED_ELSEWHERE) reseedKey++
@@ -190,4 +199,9 @@ private class EditSessions {
         editing = editingNow
         return key
     }
+}
+
+/** Main-thread flag of the open delete dialog (plain field: read when the notice arrives, never drawn). */
+private class DeleteConfirmed {
+    var value = false
 }

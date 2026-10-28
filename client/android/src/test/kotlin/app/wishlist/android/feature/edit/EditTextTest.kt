@@ -40,7 +40,7 @@ class EditTextTest {
         assertEquals("다른 곳에서 바뀐 내용을 불러왔어요. 확인한 뒤 다시 저장해 주세요", ko.format("edit_notice_changed_elsewhere"))
         assertEquals(ResText(R.string.edit_notice_photo_failed), EditText.notice(DetailNoticeKind.PHOTO_FAILED, null, editing = true))
         assertEquals(ResText(R.string.edit_notice_reanalyze_failed), EditText.notice(DetailNoticeKind.REANALYZE_FAILED, null, editing = false))
-        assertEquals(ResText(R.string.edit_notice_delete_failed), EditText.notice(DetailNoticeKind.ACTION_FAILED, null, editing = false))
+        assertEquals(ResText(R.string.edit_notice_delete_failed), EditText.notice(DetailNoticeKind.ACTION_FAILED, null, editing = false, deleteConfirmed = true))
     }
 
     @Test fun aSaveFailureSaysWhyWhenItCan() {
@@ -51,6 +51,16 @@ class EditTextTest {
         // The draft was dropped because the item can no longer be edited.
         assertEquals(ResText(R.string.edit_notice_not_editable), EditText.notice(DetailNoticeKind.SAVE_FAILED, state, editing = false))
         assertEquals(ResText(R.string.edit_notice_save_failed), EditText.notice(DetailNoticeKind.SAVE_FAILED, null, editing = true))
+    }
+
+    @Test fun aFailedImpactReadIsNotAFailedDelete() {
+        val offline = ClientError(ErrorKind.NETWORK)
+        // ACTION_FAILED before the user confirmed: the ITEM-03 impact read failed, nothing was deleted.
+        assertEquals(ResText(R.string.edit_notice_delete_impact_failed),
+            EditText.notice(DetailNoticeKind.ACTION_FAILED, offline, editing = false, deleteConfirmed = false))
+        assertEquals(ResText(R.string.edit_notice_delete_failed),
+            EditText.notice(DetailNoticeKind.ACTION_FAILED, offline, editing = false, deleteConfirmed = true))
+        assertEquals("삭제 정보를 불러오지 못했어요", ko.format("edit_notice_delete_impact_failed"))
     }
 
     @Test fun theReanalyzeLimitCarriesItsWait() {

@@ -54,7 +54,6 @@ internal class PhotoPicks(private val scope: CoroutineScope, private val deliver
         job?.cancel(); job = null
         mutable.value = PhotoPick(unreadable = mutable.value.unreadable)
     }
-
 }
 
 /**

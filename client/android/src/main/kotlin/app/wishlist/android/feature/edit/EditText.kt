@@ -45,7 +45,7 @@ internal object EditText {
      * The brief line of a presenter notice. A SAVE_FAILED that ended editing (no draft, STATE conflict) is
      * "지금은 편집할 수 없어요"; a connection failure says so; the reanalysis limit carries its wait.
      */
-    fun notice(kind: DetailNoticeKind, error: ClientError?, editing: Boolean): ResText = when (kind) {
+    fun notice(kind: DetailNoticeKind, error: ClientError?, editing: Boolean, deleteConfirmed: Boolean = true): ResText = when (kind) {
         DetailNoticeKind.SAVE_FAILED -> when {
             !editing && error?.code == STATE_CONFLICT -> ResText(R.string.edit_notice_not_editable)
             error?.kind == ErrorKind.NETWORK || error?.kind == ErrorKind.TIMEOUT -> ResText(R.string.edit_notice_save_offline)
@@ -57,7 +57,8 @@ internal object EditText {
             ?.let { ResText(R.string.edit_notice_reanalyze_limited, it) }
             ?: ResText(R.string.edit_notice_reanalyze_limited_soon)
         DetailNoticeKind.REANALYZE_FAILED -> ResText(R.string.edit_notice_reanalyze_failed)
-        DetailNoticeKind.ACTION_FAILED -> ResText(R.string.edit_notice_delete_failed)
+        // ACTION_FAILED is also the deletion-impact read (ITEM-03) failing before the user confirmed anything.
+        DetailNoticeKind.ACTION_FAILED -> ResText(if (deleteConfirmed) R.string.edit_notice_delete_failed else R.string.edit_notice_delete_impact_failed)
     }
 
     @StringRes

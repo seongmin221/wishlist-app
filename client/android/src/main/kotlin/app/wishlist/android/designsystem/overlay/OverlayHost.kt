@@ -53,6 +53,8 @@ data class WLDialogSpec(
     val confirmState: @Composable () -> WLDialogConfirm = { WLDialogConfirm.Ready },
     /** C8: confirm calls [onConfirm] and leaves the dialog open; the caller closes it with `dismissDialog` when its command ends. */
     val keepOpenOnConfirm: Boolean = false,
+    /** C8: while true, back and the scrim do not close this dialog (its command is running); `dismissDialog` still does. */
+    val dismissBlocked: () -> Boolean = { false },
     val onConfirm: () -> Unit,
 )
 
@@ -179,6 +181,7 @@ class OverlayHostState {
      */
     fun userDismiss(): Boolean {
         val top = entries.lastOrNull() ?: return false
+        if (top is DialogEntry && top.spec.dismissBlocked()) return false
         if (top !is SheetEntry) return requestDismiss(top.id)
         if (top.phase != OverlayPhase.Open || isAnimating) return false
         return when (top.dismissGuard()) {
