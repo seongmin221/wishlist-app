@@ -1,15 +1,7 @@
 package app.wishlist.android.feature.flow
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import app.wishlist.android.feature.detail.DetailNoticeLine
-import app.wishlist.android.feature.detail.rememberBriefNotice
-import app.wishlist.android.feature.edit.rememberPickerSheets
-import app.wishlist.android.feature.home.resolve
-import app.wishlist.shared.presentation.FlowNotice
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -17,8 +9,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -26,15 +20,20 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.wishlist.android.R
 import app.wishlist.android.WishlistApplication
 import app.wishlist.android.designsystem.LocalWLColors
+import app.wishlist.android.feature.detail.DetailNoticeLine
 import app.wishlist.android.feature.detail.DetailStatusBlock
 import app.wishlist.android.feature.detail.DetailText
+import app.wishlist.android.feature.detail.rememberBriefNotice
+import app.wishlist.android.feature.edit.rememberPickerSheets
+import app.wishlist.android.feature.home.resolve
 import app.wishlist.android.navigation.LocalWLEntryViewModelStoreOwner
 import app.wishlist.android.navigation.WLPushStyle
 import app.wishlist.android.navigation.WLRoute
 import app.wishlist.shared.model.HomeActionGroup
+import app.wishlist.shared.presentation.FlowNotice
 import app.wishlist.shared.presentation.HomeFlowPhase
-import kotlinx.coroutines.flow.first
 import java.util.Base64
+import kotlinx.coroutines.flow.first
 
 /**
  * 홈 연속 처리(FHomeReviewFlow · FHomeFillFlow). [startAnchor]: the carousel preview's HOME-02 anchor

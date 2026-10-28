@@ -28,7 +28,10 @@ class ItemDetailPresenterOwner(val presenter: ItemDetailPresenter) : ViewModel()
     private val photos = PhotoPicks(viewModelScope) { presenter.pickPhoto(it) }
     internal val photoPick: StateFlow<PhotoPick> get() = photos.state
 
-    internal fun pickPhoto(resolver: ContentResolver, uri: Uri) = photos.pick(resolver, uri)
+    /** [beforeToken]: the draft's pick token at the tap; the pick waits until the draft shows a newer one. */
+    internal fun pickPhoto(resolver: ContentResolver, uri: Uri, beforeToken: Long?) = photos.pick(resolver, uri, beforeToken)
+
+    internal fun observeDraftPhoto(token: Long?) = photos.observeDraftToken(token)
 
     fun consumeUnreadable() = photos.consumeUnreadable()
 

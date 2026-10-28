@@ -2,17 +2,17 @@ package app.wishlist.android.feature.flow
 
 import android.content.ContentResolver
 import android.net.Uri
-import androidx.lifecycle.viewModelScope
-import app.wishlist.android.feature.edit.PhotoPick
-import app.wishlist.android.feature.edit.PhotoPicks
-import kotlinx.coroutines.flow.StateFlow
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import app.wishlist.android.feature.edit.PhotoPick
+import app.wishlist.android.feature.edit.PhotoPicks
 import app.wishlist.shared.model.HomeActionGroup
 import app.wishlist.shared.presentation.HomeFlowPresenter
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Entry-scoped owner of one flow screen's [HomeFlowPresenter] (C4 칸별 ViewModelStore). A session is
@@ -26,7 +26,10 @@ internal class HomeFlowOwner(val presenter: HomeFlowPresenter) : ViewModel() {
     private val photos = PhotoPicks(viewModelScope) { presenter.pickFillPhoto(it) }
     val photoPick: StateFlow<PhotoPick> get() = photos.state
 
-    fun pickPhoto(resolver: ContentResolver, uri: Uri) = photos.pick(resolver, uri)
+    /** [beforeToken]: the fill draft's pick token at the tap; the pick waits until the draft shows a newer one. */
+    fun pickPhoto(resolver: ContentResolver, uri: Uri, beforeToken: Long?) = photos.pick(resolver, uri, beforeToken)
+
+    fun observeDraftPhoto(token: Long?) = photos.observeDraftToken(token)
 
     fun forgetPhoto() = photos.forget()
 

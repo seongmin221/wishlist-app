@@ -48,9 +48,12 @@ import coil3.compose.AsyncImage
 /** What the photo slot shows over the item's own photo while editing. */
 internal enum class PhotoSlotShow { ItemPhoto, Preview, Removed }
 
-/** The draft's photo against the platform pick: a pick (or an encode in flight) shows its local preview; a removal the placeholder. */
-internal fun photoSlotShow(photo: PhotoDraft?, encoding: Boolean, hasPreview: Boolean): PhotoSlotShow = when {
-    hasPreview && (encoding || photo is PhotoDraft.Picked) -> PhotoSlotShow.Preview
+/**
+ * The draft's photo against the platform pick: a pick (also one still [waiting] — encoding on the device or sent and
+ * not yet in the draft) shows its local preview; a removal the placeholder.
+ */
+internal fun photoSlotShow(photo: PhotoDraft?, waiting: Boolean, hasPreview: Boolean): PhotoSlotShow = when {
+    hasPreview && (waiting || photo is PhotoDraft.Picked) -> PhotoSlotShow.Preview
     photo == PhotoDraft.Removed -> PhotoSlotShow.Removed
     else -> PhotoSlotShow.ItemPhoto
 }
@@ -58,8 +61,8 @@ internal fun photoSlotShow(photo: PhotoDraft?, encoding: Boolean, hasPreview: Bo
 /** Uploading (PREPARING/UPLOADING or the platform encode), failed, or nothing to say. */
 internal enum class PhotoUploadShow { None, Uploading, Failed }
 
-internal fun photoUploadShow(photo: PhotoDraft?, encoding: Boolean): PhotoUploadShow = when {
-    encoding -> PhotoUploadShow.Uploading
+internal fun photoUploadShow(photo: PhotoDraft?, waiting: Boolean): PhotoUploadShow = when {
+    waiting -> PhotoUploadShow.Uploading
     photo !is PhotoDraft.Picked -> PhotoUploadShow.None
     photo.status == PhotoUploadStatus.PREPARING || photo.status == PhotoUploadStatus.UPLOADING -> PhotoUploadShow.Uploading
     photo.status == PhotoUploadStatus.FAILED -> PhotoUploadShow.Failed
@@ -82,19 +85,20 @@ internal fun BoxScope.EditPhotoLayer(
     imagePadding: androidx.compose.ui.unit.Dp = 56.dp,
 ) {
     val c = LocalWLColors.current
-    when (photoSlotShow(photo, pick.encoding, pick.preview != null)) {
+    when (photoSlotShow(photo, pick.waiting, pick.preview != null)) {
         PhotoSlotShow.Preview -> Box(Modifier.fillMaxSize().background(c.card)) {
             PreviewImage(pick.preview, Modifier.fillMaxSize().padding(imagePadding))
         }
         PhotoSlotShow.Removed -> PhotoPlaceholder(Modifier.fillMaxSize())
         PhotoSlotShow.ItemPhoto -> Unit
     }
-    when (photoUploadShow(photo, pick.encoding)) {
+    when (photoUploadShow(photo, pick.waiting)) {
         PhotoUploadShow.Uploading -> UploadingBadge(Modifier.align(Alignment.TopStart).padding(12.dp))
         PhotoUploadShow.Failed -> FailedPanel(onRetry, onRevert, enabled, Modifier.align(Alignment.TopCenter).padding(12.dp))
         PhotoUploadShow.None -> Unit
     }
-    if (enabled) ChangePill(changeAnchor, onChange, Modifier.align(Alignment.BottomEnd).padding(12.dp))
+    // Not while a pick is on its way: a second pick could land before the first one (review 5b I1).
+    if (enabled && !pick.waiting) ChangePill(changeAnchor, onChange, Modifier.align(Alignment.BottomEnd).padding(12.dp))
 }
 
 @Composable

@@ -3,6 +3,8 @@ package app.wishlist.android.feature.edit
 import android.content.ContentResolver
 import android.net.Uri
 import app.wishlist.shared.presentation.PhotoBytes
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -14,26 +16,50 @@ import kotlinx.coroutines.withContext
 
 /**
  * The platform side of a photo pick: [preview] is the picked image shown in the photo slot while KMP
- * prepares and uploads it; [encoding] is true while [PhotoEncoder] runs; [unreadable] counts picks that
- * could not be read as an image (each one is a brief notice).
+ * prepares and uploads it; [encoding] is true while [PhotoEncoder] runs; [waiting] is true from the pick until
+ * the Presenter's draft shows it (the encode is part of the upload: 저장 waits and the photo controls lock);
+ * [unreadable] counts picks that could not be read as an image (each one is a brief notice).
  */
-internal data class PhotoPick(val preview: Uri? = null, val encoding: Boolean = false, val unreadable: Int = 0)
+internal data class PhotoPick(
+    val preview: Uri? = null,
+    val encoding: Boolean = false,
+    val waiting: Boolean = false,
+    val unreadable: Int = 0,
+)
 
 /**
- * Re-encodes each pick off the main thread on [scope] (the detail owner's), then hands the JPEG to
- * [deliver] (`ItemDetailPresenter.pickPhoto`). A newer pick cancels the older encode.
+ * Re-encodes each pick off the main thread ([encodeContext]) on [scope] (the screen owner's), then hands the JPEG
+ * to [deliver] (`pickPhoto` / `pickFillPhoto`). A newer pick cancels the older encode.
+ *
+ * The wait (review 5b I1): a pick starts it with the draft's pick token at that moment; it ends when the draft
+ * shows another token ([observeDraftToken]: the Presenter took this pick), when the encode fails, or on [forget]
+ * (the card changed or the edit ended). Main thread only, except the encode itself.
  */
-internal class PhotoPicks(private val scope: CoroutineScope, private val deliver: (PhotoBytes) -> Unit) {
+internal class PhotoPicks(
+    private val scope: CoroutineScope,
+    private val encodeContext: CoroutineContext = Dispatchers.Default,
+    private val deliver: (PhotoBytes) -> Unit,
+) {
     private val mutable = MutableStateFlow(PhotoPick())
     val state: StateFlow<PhotoPick> = mutable.asStateFlow()
     private var job: Job? = null
+    private var tokenBefore: Long? = null
 
-    fun pick(resolver: ContentResolver, uri: Uri) {
+    /** A picked image: [encode] (blocking, run on [encodeContext]) gives the JPEG or null when unreadable. */
+    fun pick(preview: Uri?, beforeToken: Long?, encode: suspend () -> ByteArray?) {
         job?.cancel()
-        mutable.value = mutable.value.copy(preview = uri, encoding = true)
+        tokenBefore = beforeToken
+        mutable.value = mutable.value.copy(preview = preview, encoding = true, waiting = true)
         job = scope.launch {
-            val bytes = withContext(Dispatchers.Default) {
-                runCatching { PhotoEncoder.encode(resolver, uri) }.onFailure { android.util.Log.w("WishlistPhoto", "picked photo not encoded", it) }.getOrNull()
+            val bytes = withContext(encodeContext) {
+                try {
+                    encode()
+                } catch (e: CancellationException) {
+                    throw e // a newer pick or forget(): nothing to report
+                } catch (e: Exception) {
+                    android.util.Log.w("WishlistPhoto", "picked photo not encoded", e)
+                    null
+                }
             }
             if (bytes == null) {
                 mutable.value = PhotoPick(unreadable = mutable.value.unreadable + 1)
@@ -43,6 +69,16 @@ internal class PhotoPicks(private val scope: CoroutineScope, private val deliver
             mutable.value = mutable.value.copy(encoding = false)
             deliver(PhotoBytes(bytes))
         }
+    }
+
+    /** A picked image from the Photo Picker, re-encoded by [PhotoEncoder]. */
+    fun pick(resolver: ContentResolver, uri: Uri, beforeToken: Long?) = pick(uri, beforeToken) { PhotoEncoder.encode(resolver, uri) }
+
+    /** The draft's pick token now (null: no pick in the draft). A new one means the Presenter took the sent pick. */
+    fun observeDraftToken(token: Long?) {
+        val now = mutable.value
+        if (!now.waiting || now.encoding || token == null || token == tokenBefore) return
+        mutable.value = now.copy(waiting = false)
     }
 
     /** The unreadable notice was shown: it does not come back when the screen composes again. */

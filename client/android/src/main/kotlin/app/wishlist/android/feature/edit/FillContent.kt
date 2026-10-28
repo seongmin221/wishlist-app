@@ -77,7 +77,7 @@ internal fun FillContent(item: WishlistItem, noticeRes: Int, state: ItemDetailSt
     val now = rememberMinuteClock()
     if (showPhoto) {
         val hasPhoto = photoSourceFor(item.product.imageUrl) is PhotoSource.Remote
-        val previewing = editing && photoSlotShow(draft.photo, host.pick.encoding, host.pick.preview != null) != PhotoSlotShow.ItemPhoto
+        val previewing = editing && photoSlotShow(draft.photo, host.pick.waiting, host.pick.preview != null) != PhotoSlotShow.ItemPhoto
         if (hasPhoto || previewing) {
             PhotoFrame {
                 ProductPhoto(item.product.imageUrl, Modifier.fillMaxSize(), contentScale = ContentScale.Fit, imagePadding = 56.dp, cacheKey = item.product.imageKey)
@@ -89,7 +89,7 @@ internal fun FillContent(item: WishlistItem, noticeRes: Int, state: ItemDetailSt
             }
         } else {
             Box(Modifier.padding(horizontal = WishlistTokens.Space.screenMargin)) {
-                FillPhotoButton(onClick = if (editing) host.changePhoto else presenter::startEdit, enabled = !state.saving)
+                FillPhotoButton(onClick = if (editing) host.changePhoto else presenter::startEdit, enabled = !state.saving && !host.pick.waiting)
             }
         }
     }

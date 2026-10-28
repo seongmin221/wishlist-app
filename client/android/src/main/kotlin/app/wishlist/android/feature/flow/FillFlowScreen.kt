@@ -3,31 +3,6 @@ package app.wishlist.android.feature.flow
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.runtime.collectAsState
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
-import app.wishlist.android.designsystem.DISABLED_ALPHA
-import app.wishlist.android.feature.edit.EditText
-import app.wishlist.android.feature.edit.FieldErrorLine
-import app.wishlist.android.feature.edit.PhotoPick
-import app.wishlist.android.feature.edit.PhotoSlotShow
-import app.wishlist.android.feature.edit.PhotoUploadShow
-import app.wishlist.android.feature.edit.PickerSheets
-import app.wishlist.android.feature.edit.PreviewImage
-import app.wishlist.android.feature.edit.limitDraftText
-import app.wishlist.android.feature.edit.photoSlotShow
-import app.wishlist.android.feature.edit.photoUploadShow
-import app.wishlist.android.feature.edit.rememberDraftText
-import app.wishlist.shared.domain.DraftField
-import app.wishlist.shared.domain.ItemDraft
-import app.wishlist.shared.domain.PhotoDraft
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
@@ -48,9 +23,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
@@ -65,16 +44,23 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.wishlist.android.R
+import app.wishlist.android.designsystem.DISABLED_ALPHA
 import app.wishlist.android.designsystem.LocalWLColors
 import app.wishlist.android.designsystem.LocalWLDark
 import app.wishlist.android.designsystem.WLIcon
@@ -84,10 +70,24 @@ import app.wishlist.android.designsystem.WLText
 import app.wishlist.android.designsystem.WLType
 import app.wishlist.android.designsystem.WishlistTokens
 import app.wishlist.android.feature.detail.ProductPhoto
+import app.wishlist.android.feature.edit.EditText
+import app.wishlist.android.feature.edit.FieldErrorLine
+import app.wishlist.android.feature.edit.PhotoPick
+import app.wishlist.android.feature.edit.PhotoSlotShow
+import app.wishlist.android.feature.edit.PhotoUploadShow
+import app.wishlist.android.feature.edit.PickerSheets
+import app.wishlist.android.feature.edit.PreviewImage
+import app.wishlist.android.feature.edit.limitDraftText
+import app.wishlist.android.feature.edit.photoSlotShow
+import app.wishlist.android.feature.edit.photoUploadShow
+import app.wishlist.android.feature.edit.rememberDraftText
 import app.wishlist.android.feature.home.HomeRowText
 import app.wishlist.android.feature.web.WebViewRoute
 import app.wishlist.android.navigation.LocalWLNavigator
 import app.wishlist.shared.domain.DisplayFormat
+import app.wishlist.shared.domain.DraftField
+import app.wishlist.shared.domain.ItemDraft
+import app.wishlist.shared.domain.PhotoDraft
 import app.wishlist.shared.model.WishlistItem
 import app.wishlist.shared.presentation.HomeFlowPhase
 import app.wishlist.shared.presentation.HomeFlowPresenter
@@ -150,14 +150,20 @@ internal fun FillFlowScreen(
     val context = LocalContext.current
     val pick by owner.photoPick.collectAsState()
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) owner.pickPhoto(context.contentResolver, uri)
+        if (uri != null) owner.pickPhoto(context.contentResolver, uri, (state.fill?.photo as? PhotoDraft.Picked)?.token)
     }
     val pickImage = { launcher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+    // The encode is part of the upload (review 5b I1): `저장하고 다음` and the photo controls wait until the draft shows the pick.
+    val fillToken = (state.fill?.photo as? PhotoDraft.Picked)?.token
+    LaunchedEffect(fillToken, pick.waiting) { owner.observeDraftPhoto(fillToken) }
     val previews = remember { PreviewFollow() }
     LaunchedEffect(current?.item?.id, state.fill?.photo) {
         if (previews.shouldForget(current?.item?.id, state.fill?.photo)) owner.forgetPhoto()
     }
 
+    // The card sliding out keeps its own draft, errors and preview (review 5b M-b): the state already belongs to the next card.
+    val kept = remember { KeptFill() }
+    kept.update(current?.item?.id, state.fill, state.fieldErrors, pick)
     Column(Modifier.fillMaxSize()) {
         AnimatedContent(
             targetState = page,
@@ -173,14 +179,15 @@ internal fun FillFlowScreen(
                 // The card sliding out keeps showing its own item; only the current card carries the draft.
                 is FillPage.Item -> {
                     val live = shown.item.id == state.current?.item?.id
+                    val last = if (live) null else kept.of(shown.item.id)
                     FillContent(
                         item = shown.item,
-                        draft = state.fill.takeIf { live },
-                        errors = if (live) state.fieldErrors else emptySet(),
+                        draft = if (live) state.fill else last?.draft,
+                        errors = if (live) state.fieldErrors else last?.errors.orEmpty(),
                         enabled = live && !busy,
                         reanalyzing = live && state.reanalyzing,
                         canReanalyze = live && HomeFlowText.canReanalyze(state.current),
-                        pick = if (live) pick else PhotoPick(),
+                        pick = if (live) pick else last?.pick ?: PhotoPick(),
                         reseedKey = reseedKey,
                         onPickPhoto = pickImage,
                         onRetryPhoto = presenter::retryFillPhoto,
@@ -226,10 +233,40 @@ internal fun FillFlowScreen(
                             presenter.saveFill()
                         }
                     },
-                    modifier = Modifier.weight(2f), enabled = current != null && !state.reanalyzing, loading = state.saving,
+                    modifier = Modifier.weight(2f), enabled = current != null && !state.reanalyzing, loading = state.saving || pick.waiting,
                 )
             }
         }
+    }
+}
+
+/** What the fill card last showed: its draft, errors and the platform pick. */
+private data class FillShown(val draft: ItemDraft?, val errors: Set<DraftField>, val pick: PhotoPick)
+
+/**
+ * The current card's last shown inputs and the previous card's, kept outside snapshot state (written while composing,
+ * read by the outgoing page of the same pass): the card sliding out keeps what the user saw on it.
+ */
+private class KeptFill {
+    private var currentId: String? = null
+    private var current: FillShown? = null
+    private var previousId: String? = null
+    private var previous: FillShown? = null
+
+    fun update(id: String?, draft: ItemDraft?, errors: Set<DraftField>, pick: PhotoPick) {
+        if (id == null) return
+        if (id != currentId) {
+            previousId = currentId
+            previous = current
+            currentId = id
+        }
+        current = FillShown(draft, errors, pick)
+    }
+
+    fun of(id: String): FillShown? = when (id) {
+        currentId -> current
+        previousId -> previous
+        else -> null
     }
 }
 
@@ -333,13 +370,13 @@ private fun FillPhoto(
     val shape = RoundedCornerShape(WishlistTokens.Radius.m)
     val url = item.product.imageUrl
     when {
-        photoSlotShow(photo, pick.encoding, pick.preview != null) == PhotoSlotShow.Preview -> Row(
+        photoSlotShow(photo, pick.waiting, pick.preview != null) == PhotoSlotShow.Preview -> Row(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.size(120.dp).clip(shape).background(c.card)) { PreviewImage(pick.preview, Modifier.fillMaxSize()) }
             Column(Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                when (photoUploadShow(photo, pick.encoding)) {
+                when (photoUploadShow(photo, pick.waiting)) {
                     PhotoUploadShow.Uploading -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(Modifier.size(16.dp), color = c.text, strokeWidth = 2.dp)
                         WLText(stringResource(R.string.edit_photo_uploading), WLType.body, color = c.textSecondary)

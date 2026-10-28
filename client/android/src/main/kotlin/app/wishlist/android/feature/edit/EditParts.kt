@@ -54,12 +54,15 @@ internal fun Modifier.editDashed(color: Color, radius: Dp): Modifier = drawBehin
     )
 }
 
-/** 편집 하단 바(보드 FProductEdit): 왼쪽 취소(카드색, 1) · 오른쪽 저장(반전색, 2), 높이 56. 저장 중이면 저장에 진행 표시, 둘 다 잠긴다. */
+/**
+ * 편집 하단 바(보드 FProductEdit): 왼쪽 취소(카드색, 1) · 오른쪽 저장(반전색, 2), 높이 56. 저장 중이면 저장에 진행 표시, 둘 다 잠긴다.
+ * [photoWaiting]: 고른 사진이 아직 초안에 들어오지 않았다(기기 인코딩 중): 저장만 진행 표시로 기다리고 취소는 된다.
+ */
 @Composable
-internal fun EditBar(saving: Boolean, onCancel: () -> Unit, onSave: () -> Unit) {
+internal fun EditBar(saving: Boolean, onCancel: () -> Unit, onSave: () -> Unit, photoWaiting: Boolean = false) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         WLButton(stringResource(R.string.edit_cancel), WLButtonKind.Secondary, onCancel, Modifier.weight(1f).heightIn(min = 56.dp), enabled = !saving)
-        WLButton(stringResource(R.string.edit_save), WLButtonKind.Primary, onSave, Modifier.weight(2f).heightIn(min = 56.dp), loading = saving)
+        WLButton(stringResource(R.string.edit_save), WLButtonKind.Primary, onSave, Modifier.weight(2f).heightIn(min = 56.dp), loading = saving || photoWaiting)
     }
 }
 

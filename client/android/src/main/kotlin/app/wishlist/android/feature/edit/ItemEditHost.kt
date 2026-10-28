@@ -63,15 +63,18 @@ internal fun rememberItemEditHost(owner: ItemDetailPresenterOwner, state: ItemDe
     // Category sheet (C5) and purpose sheet (FProductPurposeSheet); keys kept from phase A.
     val sheets = rememberPickerSheets("detail", onCategory = presenter::setCategory, onPurpose = presenter::setPurpose)
 
-    // Photo: Android Photo Picker (images only) → re-encode off the main thread → pickPhoto.
+    val latestState by rememberUpdatedState(state)
+    // Photo: Android Photo Picker (images only) → re-encode off the main thread → pickPhoto. The pick waits (저장 and
+    // 사진 변경 locked) until the draft shows its new token.
+    val draftToken = (state.draft?.photo as? PhotoDraft.Picked)?.token
+    LaunchedEffect(draftToken, pick.waiting) { owner.observeDraftPhoto(draftToken) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) owner.pickPhoto(context.contentResolver, uri)
+        if (uri != null) owner.pickPhoto(context.contentResolver, uri, (latestState.draft?.photo as? PhotoDraft.Picked)?.token)
     }
     val pickImage = { launcher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
     val photoAnchor = remember { WLMenuAnchor() }
     val pickText = stringResource(R.string.edit_photo_pick)
     val removeText = stringResource(R.string.edit_photo_remove)
-    val latestState by rememberUpdatedState(state)
     // The preview goes once the draft no longer shows a pick (revert, remove, discard, saved) — not while it is still encoding.
     var lastPhoto by remember { mutableStateOf<PhotoDraft?>(null) }
     LaunchedEffect(state.draft?.photo, state.draft == null) {

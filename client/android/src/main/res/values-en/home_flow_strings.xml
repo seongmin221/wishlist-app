@@ -54,4 +54,5 @@
     <string name="flow_notice_changed">Changes made elsewhere were loaded. Check them and decide again</string>
     <string name="flow_notice_reanalyze_failed">Couldn\'t start analyzing again</string>
     <string name="flow_fill_photo_change">Change photo</string>
+    <string name="flow_in_progress">In progress</string>
 </resources>

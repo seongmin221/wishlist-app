@@ -35,14 +35,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.wishlist.android.R
-import app.wishlist.shared.core.ClientError
-import app.wishlist.shared.core.ErrorKind
-import app.wishlist.shared.model.Change
-import app.wishlist.shared.model.ItemAction
-import app.wishlist.shared.presentation.HomeFlowPhase
-import app.wishlist.shared.presentation.FlowNotice
-import app.wishlist.shared.presentation.HomeFlowCard
-import app.wishlist.shared.presentation.HomeFlowState
 import app.wishlist.android.designsystem.DISABLED_ALPHA
 import app.wishlist.android.designsystem.LocalWLColors
 import app.wishlist.android.designsystem.LocalWLDark
@@ -57,9 +49,17 @@ import app.wishlist.android.designsystem.WishlistTokens
 import app.wishlist.android.feature.home.ResText
 import app.wishlist.android.feature.home.resolve
 import app.wishlist.android.navigation.LocalWLNavigator
+import app.wishlist.shared.core.ClientError
+import app.wishlist.shared.core.ErrorKind
 import app.wishlist.shared.model.AnalysisStatus
+import app.wishlist.shared.model.Change
+import app.wishlist.shared.model.ItemAction
 import app.wishlist.shared.model.RequiredAction
 import app.wishlist.shared.model.ValueSource
+import app.wishlist.shared.presentation.FlowNotice
+import app.wishlist.shared.presentation.HomeFlowCard
+import app.wishlist.shared.presentation.HomeFlowPhase
+import app.wishlist.shared.presentation.HomeFlowState
 
 /** A review card's purpose as shown: name and its color key (wire or UI key, both lowercase to a token). */
 data class ReviewPurpose(val name: String, val colorKey: String?)
@@ -188,9 +188,11 @@ internal fun FlowButton(
 ) {
     val c = LocalWLColors.current
     val fg = if (primary) c.onInverse else c.text
+    val progress = stringResource(R.string.flow_in_progress)
     Row(
         modifier
             .heightIn(min = height)
+            .semantics { if (loading) stateDescription = progress }
             .unavailable(!enabled && !loading)
             .clip(RoundedCornerShape(WishlistTokens.Radius.pill))
             .background(if (primary) c.text else c.card)

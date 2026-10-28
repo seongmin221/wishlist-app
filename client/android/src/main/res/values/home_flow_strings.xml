@@ -54,4 +54,5 @@
     <string name="flow_notice_changed">다른 곳에서 바뀐 내용을 불러왔어요. 확인한 뒤 다시 정해 주세요</string>
     <string name="flow_notice_reanalyze_failed">다시 분석을 시작하지 못했어요</string>
     <string name="flow_fill_photo_change">사진 변경</string>
+    <string name="flow_in_progress">진행 중</string>
 </resources>

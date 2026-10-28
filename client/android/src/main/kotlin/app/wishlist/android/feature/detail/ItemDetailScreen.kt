@@ -200,7 +200,8 @@ internal fun ItemDetailScreen(route: ItemDetailRoute, sourceKey: String?) {
         refresh = if (item != null && kind?.kind != DetailKind.GONE) {
             DetailRefresh(state.loading && draft == null, if (draft == null) owner::refresh else ({ }))
         } else null,
-        bottom = if (draft != null) { { EditBar(state.saving, onCancel = cancelEdit, onSave = presenter::save) } } else null,
+        // 저장 also waits while a picked photo is still encoding or on its way to the draft (review 5b I1).
+        bottom = if (draft != null) { { EditBar(state.saving, onCancel = cancelEdit, onSave = presenter::save, photoWaiting = edit.pick.waiting) } } else null,
     ) {
         // Card photo → detail photo: one slot node from the first frame on (the shared element's target).
         if (sharedSlot && photoKey != null) PhotoFrame {
