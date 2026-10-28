@@ -33,6 +33,10 @@ enum C8DebugScreens {
         await runtime.purposeUntilReady()
         if runtime.auth().account.value == nil { _ = try? await runtime.auth().signIn(provider: .google) }
         try? await Task.sleep(for: .milliseconds(800))
+        if screen.hasPrefix("flow-") {
+            await flow(screen, runtime: runtime, navigator: navigator, owners: owners, overlay: overlay)
+            return
+        }
         let result = try? await runtime.catalogRepository().items(categoryId: nil, purposeId: nil)
         let items = (result as? ClientResultSuccess<NSArray>)?.value as? [WishlistItem] ?? []
         let kind = { (item: WishlistItem) in DetailKinds.shared.of(item: item).kind }
@@ -194,6 +198,91 @@ enum C8DebugScreens {
             break
         }
         log.info("c8 screen \(screen, privacy: .public) target \(target.id, privacy: .public)")
+    }
+
+    /// Phase B flows: `flow-review` · `flow-review-changed` (card draft: category 헤드폰, purpose cleared) ·
+    /// `flow-review-category` / `flow-review-purpose` (sheets over the card) · `flow-review-failed` (ITEM-08
+    /// NETWORK → the card comes back with a notice) · `flow-review-saving` (decisions delayed → "마지막 결정을
+    /// 저장하고 있어요") · `flow-review-done` (확정 2 · 보류 1) · `flow-fill` · `flow-fill-input` (name, category,
+    /// a real photo upload) · `flow-fill-error` (save without a category) · `flow-fill-reanalyze` (REANALYZE
+    /// allowed) · `flow-fill-done` (save, skip, 다시 분석 → summary).
+    @MainActor
+    private static func flow(_ screen: String, runtime: SharedRuntime, navigator: WLNavigator, owners: WLEntryOwners, overlay: OverlayHostState) async {
+        let review = screen.hasPrefix("flow-review")
+        let controls = runtime.debugControls()
+        if screen == "flow-fill-reanalyze" || screen == "flow-fill-done" {
+            // The first fill card becomes FAILED_RETRYABLE, so 다시 분석하기 shows on it.
+            if let first = await groupItems(runtime, .informationCompletion).first {
+                _ = try? await controls?.makeReanalyzable(itemId: first.id)
+            }
+        }
+        let target = HomeFlowTarget(kind: review ? .review : .fill, startAnchor: nil)
+        navigator.push(AppDestination.homeFlow(target).route, sourceKey: "debug/c8/flow")
+        try? await Task.sleep(for: .milliseconds(900))
+        guard let id = navigator.entries(.home).last?.id else { return }
+        let owner = owners.homeFlow(id)
+        owner.startOnce(target)
+        for _ in 0..<200 where owner.state.phase != .active { try? await Task.sleep(for: .milliseconds(50)) }
+        try? await Task.sleep(for: .milliseconds(600))
+        func next() async {
+            let current = owner.state.current?.item.id
+            for _ in 0..<200 where owner.state.current?.item.id == current && owner.state.phase == .active {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+        switch screen {
+        case "flow-review-changed":
+            // Another category and a purpose taken from catalog items, so the card visibly shows its draft.
+            let result = try? await runtime.catalogRepository().items(categoryId: nil, purposeId: nil)
+            let items = (result as? ClientResultSuccess<NSArray>)?.value as? [WishlistItem] ?? []
+            let shown = owner.state.current.flatMap { FlowSaveText.category($0)?.id }
+            if let category = items.map(\.category).first(where: { $0.id != nil && $0.id != shown }), let id = category.id {
+                owner.changeCategory(id: id, name: category.name)
+            }
+            if let purpose = items.map(\.purpose).first(where: { $0.id != nil }), let id = purpose.id {
+                owner.changePurpose(PurposeRef(id: id, name: purpose.name, colorKey: purpose.colorKey?.lowercased(), iconKey: purpose.iconKey?.lowercased()))
+            }
+        case "flow-review-category":
+            if let card = owner.state.current {
+                showCategoryPicker(overlay: overlay, owners: owners, selectedId: FlowSaveText.category(card)?.id) { owner.changeCategory(id: $0.id, name: $0.name) }
+            }
+        case "flow-review-purpose":
+            if let card = owner.state.current {
+                showPurposeSheet(overlay: overlay, owners: owners, selectedId: FlowSaveText.purpose(card)?.id) { owner.changePurpose($0) }
+            }
+        case "flow-review-failed":
+            controls?.failNextItemMutation(api: .item08, kind: .network, code: nil)
+            owner.confirm()
+        case "flow-review-saving":
+            owner.confirm(); await next()
+            owner.deferCard(); await next()
+            controls?.delayNextReviewDecision(millis: 20_000)
+            owner.confirm()
+        case "flow-review-done":
+            owner.confirm(); await next()
+            owner.deferCard(); await next()
+            owner.confirm()
+        case "flow-fill-input", "flow-fill-error":
+            owner.setFillName("C8 보완 이름")
+            if screen == "flow-fill-error" {
+                try? await Task.sleep(for: .milliseconds(300))
+                owner.saveFill()
+                break
+            }
+            owner.setFillCategory(id: "C026", name: "헤드폰")
+            if let data = sample().jpegData(compressionQuality: 0.9) { _ = await owner.pickFillPhoto(data: data) }
+        case "flow-fill-done":
+            owner.reanalyze(); await next()
+            owner.setFillName("C8 보완 이름")
+            owner.setFillCategory(id: "C026", name: "헤드폰")
+            try? await Task.sleep(for: .milliseconds(300))
+            owner.saveFill(); await next()
+            owner.skip()
+        default:
+            break
+        }
+        log.info("c8 flow \(screen, privacy: .public)")
     }
 
     /// The first page of a home group (incomplete and processing items are not in the catalog lists).

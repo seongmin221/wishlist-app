@@ -1,0 +1,172 @@
+import Shared
+import UniformTypeIdentifiers
+import XCTest
+@testable import Wishlist
+
+/// C8 continuous processing on iOS: the wording and card values (`FlowSaveText`) and the flow owner wired to
+/// the real commands over the Debug Fake (in-memory per runtime: 분류·목적 확인 3, 정보 보완 3).
+final class FlowSaveTests: XCTestCase {
+    private func ko() throws -> Bundle { try XCTUnwrap(HomeRowText.bundle(for: "ko")) }
+
+    // MARK: Pure
+
+    func testSummariesFollowTheBoard() throws {
+        XCTAssertEqual(FlowSaveText.reviewSummary(confirmed: 2, deferred: 1).resolve(try ko()), "확정 2 · 보류 1")
+        XCTAssertEqual(FlowSaveText.reviewSummary(confirmed: 0, deferred: 0).resolve(try ko()), "확정 0 · 보류 0")
+        XCTAssertEqual(FlowSaveText.fillSummary(saved: 1, skipped: 1, reanalyzed: 0).resolve(try ko()), "저장 1 · 건너뜀 1")
+        XCTAssertEqual(FlowSaveText.fillSummary(saved: 1, skipped: 0, reanalyzed: 2).resolve(try ko()), "저장 1 · 건너뜀 0 · 다시 분석 2")
+    }
+
+    func testSavingLastDecisionsIsNotTheFirstLoad() {
+        XCTAssertTrue(FlowSaveText.savingLastDecisions(phase: .loading, hasCurrent: false, passed: 3))
+        XCTAssertFalse(FlowSaveText.savingLastDecisions(phase: .loading, hasCurrent: false, passed: 0))
+        XCTAssertFalse(FlowSaveText.savingLastDecisions(phase: .loading, hasCurrent: true, passed: 3))
+        XCTAssertFalse(FlowSaveText.savingLastDecisions(phase: .done, hasCurrent: false, passed: 3))
+    }
+
+    func testNoticeCopyPerFlow() throws {
+        let offline = ClientError(kind: .network, code: nil, requestId: nil, currentVersion: nil, retryAfterSeconds: nil, fields: [], reason: nil)
+        let limited = ClientError(kind: .rateLimited, code: nil, requestId: nil, currentVersion: nil, retryAfterSeconds: KotlinLong(value: 20), fields: [], reason: nil)
+        XCTAssertEqual(FlowSaveText.notice(.saveFailed, flow: .review, error: offline).resolve(try ko()), "저장하지 못해서 이 상품을 다시 보여 드려요")
+        XCTAssertEqual(FlowSaveText.notice(.saveFailed, flow: .fill, error: offline).key, "edit.notice.save.offline")
+        XCTAssertEqual(FlowSaveText.notice(.saveFailed, flow: .fill, error: nil).key, "edit.notice.save.failed")
+        XCTAssertEqual(FlowSaveText.notice(.changedElsewhere, flow: .review, error: nil).key, "flow.notice.review.changed")
+        XCTAssertEqual(FlowSaveText.notice(.changedElsewhere, flow: .fill, error: nil).key, "edit.notice.changed.elsewhere")
+        XCTAssertEqual(FlowSaveText.notice(.photoFailed, flow: .fill, error: nil).key, "edit.photo.failed")
+        XCTAssertEqual(FlowSaveText.notice(.reanalyzeLimited, flow: .fill, error: limited).resolve(try ko()), "20초 뒤에 다시 분석할 수 있어요")
+        XCTAssertEqual(FlowSaveText.notice(.reanalyzeFailed, flow: .fill, error: nil).key, "edit.notice.reanalyze.failed")
+    }
+
+    // MARK: Owner over the Fake
+
+    @MainActor
+    private func started(_ runtime: SharedRuntime, _ kind: HomeFlowTarget.Kind) async -> HomeFlowOwner {
+        let owner = HomeFlowOwner(presenter: runtime.homeFlowPresenter())
+        owner.startOnce(HomeFlowTarget(kind: kind, startAnchor: nil))
+        await SharedTestRuntime.eventually { owner.state.phase == .active }
+        return owner
+    }
+
+    @MainActor
+    func testCardDraftShowsOverTheItemAndConfirmAndDeferAreCounted() async throws {
+        let runtime = await SharedTestRuntime.readyDebug()
+        defer { runtime.close() }
+        let owner = await started(runtime, .review)
+        defer { owner.close() }
+
+        // 변경 on the purpose row: only the card shows it (purpose cleared = 목적 미지정); then confirm.
+        let first = try XCTUnwrap(owner.state.current)
+        owner.changePurpose(nil)
+        await SharedTestRuntime.eventually { owner.state.current.map { FlowSaveText.purpose($0) == nil } ?? false }
+        XCTAssertEqual(FlowSaveText.category(try XCTUnwrap(owner.state.current))?.id, first.item.category.id)
+        owner.confirm()
+        await SharedTestRuntime.eventually { owner.state.current?.item.id != first.item.id }
+
+        // 변경 on the category row, then defer.
+        let second = try XCTUnwrap(owner.state.current)
+        owner.changeCategory(id: "C026", name: "헤드폰")
+        await SharedTestRuntime.eventually { owner.state.current.flatMap { FlowSaveText.category($0)?.name } == "헤드폰" }
+        owner.deferCard()
+        await SharedTestRuntime.eventually { owner.state.current?.item.id != second.item.id }
+        owner.deferCard()
+
+        await SharedTestRuntime.eventually(timeout: 10) { owner.state.phase == .done }
+        XCTAssertEqual(owner.state.confirmed, 1)
+        XCTAssertEqual(owner.state.deferred, 2)
+        XCTAssertEqual(FlowSaveText.reviewSummary(confirmed: owner.state.confirmed, deferred: owner.state.deferred).resolve(try ko()), "확정 1 · 보류 2")
+    }
+
+    @MainActor
+    func testAFailedDecisionBringsTheCardBackWithANotice() async throws {
+        let runtime = await SharedTestRuntime.readyDebug()
+        defer { runtime.close() }
+        let owner = await started(runtime, .review)
+        defer { owner.close() }
+
+        let first = try XCTUnwrap(owner.state.current?.item.id)
+        try XCTUnwrap(runtime.debugControls()).failNextItemMutation(api: .item08, kind: .network, code: nil)
+        owner.confirm()
+        await SharedTestRuntime.eventually(timeout: 10) { owner.state.notice == .saveFailed && owner.state.current?.item.id == first }
+        XCTAssertEqual(owner.state.confirmed, 0)
+        owner.consumeNotice()
+        await SharedTestRuntime.eventually { owner.state.notice == nil }
+    }
+
+    @MainActor
+    func testFillSaveNeedsNameAndCategoryThenMovesOn() async throws {
+        let runtime = await SharedTestRuntime.readyDebug()
+        defer { runtime.close() }
+        let owner = await started(runtime, .fill)
+        defer { owner.close() }
+
+        let first = try XCTUnwrap(owner.state.current?.item.id)
+        await SharedTestRuntime.eventually { owner.state.fill != nil }
+        // Without a category the card stays and says which field.
+        owner.setFillName("C8 보완 이름")
+        if owner.state.fill?.category == nil {
+            owner.saveFill()
+            await SharedTestRuntime.eventually { owner.state.fieldErrors.contains(.category) && !owner.state.saving }
+            XCTAssertEqual(owner.state.current?.item.id, first)
+            XCTAssertEqual(EditText.fieldError(.category, draft: owner.state.fill), "edit.error.category.required")
+        }
+        owner.setFillCategory(id: "C026", name: "헤드폰")
+        await SharedTestRuntime.eventually { owner.state.fill?.category?.id == "C026" && owner.state.fill?.name == "C8 보완 이름" }
+        owner.saveFill()
+        await SharedTestRuntime.eventually(timeout: 10) { owner.state.saved == 1 && owner.state.current?.item.id != first }
+    }
+
+    @MainActor
+    func testFillPhotoKeepsTheSaveWaitingUntilThePickLands() async throws {
+        let runtime = await SharedTestRuntime.readyDebug()
+        defer { runtime.close() }
+        let owner = await started(runtime, .fill)
+        defer { owner.close() }
+        await SharedTestRuntime.eventually { owner.state.fill != nil }
+
+        try XCTUnwrap(runtime.debugControls()).failNextItemMutation(api: .media01, kind: .network, code: nil)
+        let picked = await owner.pickFillPhoto(data: try XCTUnwrap(Self.photo()))
+        XCTAssertTrue(picked)
+        XCTAssertNotNil(owner.pickedPreview)
+        await SharedTestRuntime.eventually(timeout: 10) {
+            DetailPhotoLayer.of(owner.state.fill?.photo, encoding: owner.photoBusy) == .failed
+        }
+        owner.retryFillPhoto()
+        await SharedTestRuntime.eventually(timeout: 10) {
+            DetailPhotoLayer.of(owner.state.fill?.photo, encoding: owner.photoBusy) == .ready
+        }
+        // Skipping moves on: the next card has no pick and no preview.
+        let id = owner.state.current?.item.id
+        owner.skip()
+        await SharedTestRuntime.eventually { owner.state.current?.item.id != id && owner.pickedPreview == nil && !owner.photoBusy }
+    }
+
+    @MainActor
+    func testReanalyzeShowsOnlyWhenAllowedAndMovesOn() async throws {
+        let runtime = await SharedTestRuntime.readyDebug()
+        defer { runtime.close() }
+        let probe = await started(runtime, .fill)
+        let target = try XCTUnwrap(probe.state.current?.item)
+        probe.close()
+        _ = try await XCTUnwrap(runtime.debugControls()).makeReanalyzable(itemId: target.id)
+
+        let owner = await started(runtime, .fill)
+        defer { owner.close() }
+        await SharedTestRuntime.eventually { owner.state.current?.item.id == target.id }
+        XCTAssertTrue(owner.state.current?.item.allowedActions.contains(.reanalyze) ?? false)
+        owner.reanalyze()
+        await SharedTestRuntime.eventually(timeout: 10) { owner.state.reanalyzed == 1 && owner.state.current?.item.id != target.id }
+    }
+
+    private static func photo() -> Data? {
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(data: nil, width: 64, height: 48, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        ctx.setFillColor(CGColor(srgbRed: 0.3, green: 0.5, blue: 0.4, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: 64, height: 48))
+        guard let image = ctx.makeImage() else { return nil }
+        let out = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(out, UTType.png.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(dest, image, nil)
+        return CGImageDestinationFinalize(dest) ? out as Data : nil
+    }
+}

@@ -17,11 +17,12 @@ final class HomeTodoTextTests: XCTestCase {
         XCTAssertEqual(HomeTodoText.position(2, of: 5), "2 / 5")
     }
 
-    func testSummariesCountOnlyPasses() throws {
-        XCTAssertEqual(HomeTodoText.passedSummary(3, bundle: try ko()), "넘김 3")
-        XCTAssertEqual(HomeTodoText.skippedSummary(2, bundle: try ko()), "건너뜀 2")
-        XCTAssertEqual(HomeTodoText.passedSummary(1, bundle: try en()), "Passed 1")
-        XCTAssertEqual(HomeTodoText.skippedSummary(2, bundle: try en()), "Skipped 2")
+    func testSummariesCountSavedDecisions() throws {
+        // C8: the summaries count saved decisions (C7 counted temporary passes as "넘김 n").
+        XCTAssertEqual(FlowSaveText.reviewSummary(confirmed: 3, deferred: 0).resolve(try ko()), "확정 3 · 보류 0")
+        XCTAssertEqual(FlowSaveText.fillSummary(saved: 0, skipped: 2, reanalyzed: 0).resolve(try ko()), "저장 0 · 건너뜀 2")
+        XCTAssertEqual(FlowSaveText.reviewSummary(confirmed: 1, deferred: 2).resolve(try en()), "Confirmed 1 · Deferred 2")
+        XCTAssertEqual(FlowSaveText.fillSummary(saved: 1, skipped: 2, reanalyzed: 0).resolve(try en()), "Saved 1 · Skipped 2")
     }
 
     func testAILineFollowsTheSources() {

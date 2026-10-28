@@ -1,6 +1,7 @@
 import Observation
 import Shared
 import SwiftUI
+import UIKit
 
 /// The continuous-processing route value: which flow, and the carousel preview's anchor to start at
 /// (nil: from the first card). Only review and fill open a flow (분류 중 has none).
@@ -66,8 +67,90 @@ final class HomeFlowOwner: CategoryStateOwner<HomeFlowState> {
         presenter.start(group: target.kind.group, startAnchor: target.startAnchor)
     }
 
-    /// 확정·보류 / 건너뛰기: a temporary pass (nothing saved in C7).
-    func pass() { presenter.pass() }
+    // MARK: Review (C8: ITEM-08 with the card draft, optimistic; a failure brings the card back)
+
+    /// 확정: called when the throw to the right starts.
+    func confirm() { presenter.confirm() }
+    /// 보류: called when the throw to the left starts.
+    func deferCard() { presenter.`defer`() }
+    /// The card's 카테고리 `변경` (category picker result): only the card draft changes.
+    func changeCategory(id: String, name: String?) { presenter.changeCategory(id: id, name: name) }
+    /// The card's 목적 `변경` (purpose sheet result; nil = 목적 연결 해제).
+    func changePurpose(_ purpose: PurposeRef?) { presenter.changePurpose(purpose: purpose) }
+
+    // MARK: Fill (C8: ITEM-07 / ITEM-04, waits for the result)
+
+    /// 건너뛰기.
+    func skip() { presenter.skip() }
+    func setFillName(_ value: String) { presenter.setFillName(value: value) }
+    func setFillCategory(id: String, name: String?) { presenter.setFillCategory(id: id, name: name) }
+    func retryFillPhoto() { presenter.retryFillPhoto() }
+    func revertFillPhoto() { presenter.revertFillPhoto() }
+    /// 저장하고 다음 (ignored while a picked photo is still encoding: the save would go without it).
+    func saveFill() {
+        guard !pick.busy else { return }
+        presenter.saveFill()
+    }
+    /// 다시 분석하기 (shown only when the card's item allows REANALYZE).
+    func reanalyze() { presenter.reanalyze() }
+    func consumeNotice() { presenter.consumeNotice() }
+
+    /// A pick the Presenter does not hold yet (encoding, or sent and not in the fill draft); see `PhotoPickTracker`.
+    private(set) var pick = PhotoPickTracker()
+    /// The picked photo's local preview while the fill draft holds that pick.
+    private(set) var pickedPreview: UIImage?
+    /// Bumped when a pick was dropped (a save ran without it); the screen says so.
+    private(set) var photoDropNotices = 0
+    @ObservationIgnored private var previewBeforePick: UIImage?
+    /// The card a pending pick belongs to: another card in front ends it.
+    @ObservationIgnored private var pickCardID: String?
+
+    var photoBusy: Bool { pick.busy }
+
+    /// The picked file bytes → upload JPEG (off the main thread) → preview + `pickFillPhoto`, for the card that
+    /// was in front when the pick began. False when the bytes are not an image.
+    func pickFillPhoto(data: Data) async -> Bool {
+        guard let card = state.current?.item.id, state.fill != nil, !state.saving else { return true }
+        previewBeforePick = pickedPreview
+        pickCardID = card
+        let id = pick.begin(currentToken: (state.fill?.photo as? PhotoDraftPicked)?.token)
+        let encoded = await Task.detached(priority: .userInitiated) { () -> (Data, UIImage?)? in
+            guard let jpeg = JpegEncoder.encode(data) else { return nil }
+            return (jpeg, UIImage(data: jpeg)?.preparingForDisplay())
+        }.value
+        guard let encoded else {
+            dropPick(id)
+            return false
+        }
+        guard state.current?.item.id == card, state.fill != nil, !state.saving, pick.sent(id) else {
+            dropPick(id)
+            return true
+        }
+        pickedPreview = encoded.1
+        presenter.pickFillPhoto(photo: PhotoBytesIosKt.photoBytes(data: encoded.0))
+        return true
+    }
+
+    private func dropPick(_ id: Int) {
+        guard pick.pending?.id == id else { return }
+        pick.cancel(id)
+        pickedPreview = previewBeforePick
+    }
+
+    override func applied(_ state: HomeFlowState) {
+        let token = (state.fill?.photo as? PhotoDraftPicked)?.token
+        // Another card in front (saved, skipped, a foreground rebuild) ends the pick of the previous one.
+        let sameCard = state.current?.item.id == pickCardID
+        switch pick.observe(editing: state.fill != nil && sameCard, token: token, saving: state.saving) {
+        case .dropped:
+            pickedPreview = previewBeforePick
+            photoDropNotices += 1
+        case .none, .landed, .ended:
+            break
+        }
+        if !pick.busy, token == nil { pickedPreview = nil }
+    }
+
     func restart() { presenter.restart() }
     func retry() { presenter.retry() }
 
@@ -118,7 +201,7 @@ enum C7DebugScreens {
             for _ in 0..<100 where owner.state.phase != .active && owner.state.phase != .done {
                 try? await Task.sleep(for: .milliseconds(50))
             }
-            owner.pass()
+            if kind == .review { owner.confirm() } else { owner.skip() }
             try? await Task.sleep(for: .milliseconds(150))
         }
     }

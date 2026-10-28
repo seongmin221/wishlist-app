@@ -3737,40 +3737,6 @@
         }
       }
     },
-    "flow.summary.passed": {
-      "extractionState": "manual",
-      "localizations": {
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "넘김 %d"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Passed %d"
-          }
-        }
-      }
-    },
-    "flow.summary.skipped": {
-      "extractionState": "manual",
-      "localizations": {
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "건너뜀 %d"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Skipped %d"
-          }
-        }
-      }
-    },
     "flow.review.ai.both": {
       "extractionState": "manual",
       "localizations": {
@@ -4107,23 +4073,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Swipe right to confirm, left to hold"
-          }
-        }
-      }
-    },
-    "flow.review.notice": {
-      "extractionState": "manual",
-      "localizations": {
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "확정·보류 저장은 다음 단계에서 연결돼요"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Saving confirm and hold comes in the next step"
           }
         }
       }
@@ -4481,23 +4430,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Save and next"
-          }
-        }
-      }
-    },
-    "flow.fill.notice": {
-      "extractionState": "manual",
-      "localizations": {
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "저장·다시 분석은 다음 단계에서 연결돼요"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Saving and re-analysis come in the next step"
           }
         }
       }
@@ -5382,6 +5314,108 @@
           "stringUnit": {
             "state": "translated",
             "value": "It isn't linked to a purpose, so nothing else changes."
+          }
+        }
+      }
+    },
+    "flow.summary.review": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "확정 %1$d · 보류 %2$d"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirmed %1$d · Deferred %2$d"
+          }
+        }
+      }
+    },
+    "flow.summary.fill": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "저장 %1$d · 건너뜀 %2$d"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved %1$d · Skipped %2$d"
+          }
+        }
+      }
+    },
+    "flow.summary.fill.reanalyzed": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "저장 %1$d · 건너뜀 %2$d · 다시 분석 %3$d"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved %1$d · Skipped %2$d · Analyzing again %3$d"
+          }
+        }
+      }
+    },
+    "flow.notice.review.save.failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "저장하지 못해서 이 상품을 다시 보여 드려요"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't save, so this item is back"
+          }
+        }
+      }
+    },
+    "flow.notice.review.changed": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다른 곳에서 바뀐 내용을 불러왔어요. 확인한 뒤 다시 정해 주세요"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "We loaded changes made elsewhere. Check them and decide again"
+          }
+        }
+      }
+    },
+    "flow.saving.last": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "마지막 결정을 저장하고 있어요"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saving your last decisions"
           }
         }
       }
