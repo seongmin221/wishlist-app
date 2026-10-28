@@ -113,8 +113,10 @@ enum EditText {
 
     /// The `?` help: with a purpose, how many candidates stay (none left: its own first sentence) and that
     /// the purpose and archives stay; without one, that nothing else changes.
-    static func deleteHelp(purpose: String?, remaining: Int32) -> [DetailLine] {
-        guard purpose != nil else { return [DetailLine("edit.delete.help.no.purpose")] }
+    /// Without a purpose the wording follows the board: FProductProcessing "아직 목적에 연결되지 않은 …",
+    /// FProductDetail/Fill "목적에 연결되지 않은 …" (review M6).
+    static func deleteHelp(purpose: String?, remaining: Int32, processing: Bool = false) -> [DetailLine] {
+        guard purpose != nil else { return [DetailLine(processing ? "edit.delete.help.no.purpose" : "edit.delete.help.no.purpose.item")] }
         return [
             remaining > 0 ? DetailLine("edit.delete.help.remaining", [.int(remaining)]) : DetailLine("edit.delete.help.none.left"),
             DetailLine("edit.delete.help.purpose.stays"),
@@ -167,5 +169,78 @@ struct DraftTextSync {
         if sent.contains(draft) { return nil }
         sent.removeAll()
         return draft
+    }
+}
+
+/// The platform half of a photo pick, before the Presenter knows it: encoding on the device, then
+/// `pickPhoto` sent until the draft shows a pick token newer than the one before (review I1). While it is
+/// `busy`, 저장 and 사진 변경 wait, so a save never runs without the photo the user sees uploading.
+struct PhotoPickTracker: Equatable {
+    struct Pending: Equatable {
+        let id: Int
+        /// The draft's pick token when this pick began (nil: no pick in the draft).
+        let baseToken: Int64?
+        var sent = false
+        var sawSaving = false
+    }
+
+    /// How a state update ended the pending pick.
+    enum Outcome: Equatable {
+        /// Still waiting (or nothing pending).
+        case none
+        /// The draft now holds this pick.
+        case landed
+        /// The edit ended; the pick is gone with it.
+        case ended
+        /// A save ran and ended without this pick (the Presenter refused it): the user is told.
+        case dropped
+    }
+
+    private(set) var pending: Pending?
+    private var lastId = 0
+
+    var busy: Bool { pending != nil }
+
+    /// A pick starts encoding over the draft's current pick token. A newer begin replaces an older one.
+    mutating func begin(currentToken: Int64?) -> Int {
+        lastId += 1
+        pending = Pending(id: lastId, baseToken: currentToken)
+        return lastId
+    }
+
+    /// `pickPhoto` was sent for pick `id`; false when that pick is no longer the pending one.
+    mutating func sent(_ id: Int) -> Bool {
+        guard pending?.id == id else { return false }
+        pending?.sent = true
+        return true
+    }
+
+    /// Encoding failed or the pick was given up before sending.
+    mutating func cancel(_ id: Int) {
+        if pending?.id == id { pending = nil }
+    }
+
+    /// One Presenter state: `editing` (a draft is open), the draft's pick token, `saving`.
+    mutating func observe(editing: Bool, token: Int64?, saving: Bool) -> Outcome {
+        guard var p = pending else { return .none }
+        guard editing else {
+            pending = nil
+            return .ended
+        }
+        guard p.sent else { return .none }
+        if let token, token != p.baseToken {
+            pending = nil
+            return .landed
+        }
+        if saving {
+            p.sawSaving = true
+            pending = p
+            return .none
+        }
+        if p.sawSaving {
+            pending = nil
+            return .dropped
+        }
+        return .none
     }
 }

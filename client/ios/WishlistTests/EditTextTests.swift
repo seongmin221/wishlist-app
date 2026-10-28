@@ -77,7 +77,8 @@ final class EditTextTests: XCTestCase {
         let last = EditText.deleteHelp(purpose: "출퇴근 헤드폰", remaining: 0).map { $0.resolve(ko) }
         XCTAssertEqual(last.first, "삭제 뒤 이 목적에는 남는 후보가 없어요.")
         XCTAssertEqual(EditText.deleteHelpEmphasis(purpose: "출퇴근 헤드폰", remaining: 0).map { last[$0] }, "마지막 후보를 지워도 목적은 남아요.")
-        XCTAssertEqual(EditText.deleteHelp(purpose: nil, remaining: 0).map { $0.resolve(ko) }, ["아직 목적에 연결되지 않은 상품이라 다른 곳은 바뀌지 않아요."])
+        XCTAssertEqual(EditText.deleteHelp(purpose: nil, remaining: 0, processing: true).map { $0.resolve(ko) }, ["아직 목적에 연결되지 않은 상품이라 다른 곳은 바뀌지 않아요."])
+        XCTAssertEqual(EditText.deleteHelp(purpose: nil, remaining: 0).map { $0.resolve(ko) }, ["목적에 연결되지 않은 상품이라 다른 곳은 바뀌지 않아요."])
     }
 
     func testDeleteTargetLine() {
@@ -113,5 +114,53 @@ final class EditTextTests: XCTestCase {
         XCTAssertEqual(RemoteImageLoader.frameKey(signed, frame: box, scale: 3, fill: true), "\(signed.absoluteString)#300x150#fill")
         XCTAssertEqual(RemoteImageLoader.frameKey(signed, frame: box, scale: 3, fill: true, cacheKey: ""), "\(signed.absoluteString)#300x150#fill")
         XCTAssertNil(RemoteImageLoader.frameKey(signed, frame: .zero, scale: 3, fill: true, cacheKey: "media:m1"))
+    }
+
+    func testPickStaysBusyUntilItsOwnTokenLands() {
+        var tracker = PhotoPickTracker()
+        XCTAssertFalse(tracker.busy)
+        // Encoding over an older pick (token 4): busy, and an update still showing token 4 changes nothing.
+        let id = tracker.begin(currentToken: 4)
+        XCTAssertTrue(tracker.busy)
+        XCTAssertEqual(tracker.observe(editing: true, token: 4, saving: false), .none)
+        XCTAssertTrue(tracker.sent(id))
+        XCTAssertEqual(tracker.observe(editing: true, token: 4, saving: false), .none)
+        XCTAssertTrue(tracker.busy)
+        // The newer token is this pick.
+        XCTAssertEqual(tracker.observe(editing: true, token: 5, saving: false), .landed)
+        XCTAssertFalse(tracker.busy)
+    }
+
+    func testPickEndsWithTheEditOrAnEncodeFailure() {
+        var tracker = PhotoPickTracker()
+        _ = tracker.begin(currentToken: nil)
+        XCTAssertEqual(tracker.observe(editing: false, token: nil, saving: false), .ended)
+        XCTAssertFalse(tracker.busy)
+
+        let id = tracker.begin(currentToken: nil)
+        tracker.cancel(id + 1) // another pick's cancel is ignored
+        XCTAssertTrue(tracker.busy)
+        tracker.cancel(id)
+        XCTAssertFalse(tracker.busy)
+        XCTAssertFalse(tracker.sent(id))
+    }
+
+    func testANewerPickReplacesAnOlderOne() {
+        var tracker = PhotoPickTracker()
+        let first = tracker.begin(currentToken: nil)
+        let second = tracker.begin(currentToken: nil)
+        XCTAssertFalse(tracker.sent(first))
+        XCTAssertTrue(tracker.sent(second))
+    }
+
+    func testASaveThatRanWithoutThePickDropsIt() {
+        var tracker = PhotoPickTracker()
+        let id = tracker.begin(currentToken: nil)
+        XCTAssertTrue(tracker.sent(id))
+        // The Presenter was saving and refused the pick; the save failed and kept the draft (no token).
+        XCTAssertEqual(tracker.observe(editing: true, token: nil, saving: true), .none)
+        XCTAssertTrue(tracker.busy)
+        XCTAssertEqual(tracker.observe(editing: true, token: nil, saving: false), .dropped)
+        XCTAssertFalse(tracker.busy)
     }
 }

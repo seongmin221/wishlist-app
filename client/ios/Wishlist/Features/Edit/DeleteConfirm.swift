@@ -32,7 +32,11 @@ func productDiscardDialog(owner: ItemDetailPresenterOwner) -> WLDialogSpec {
         cancelText: String(localized: "category.form.discard.keep"),
         confirmText: String(localized: "category.form.discard.confirm"),
         confirmKind: .primary,
-        onDismissed: { [weak owner] in if !answer.discarded { owner?.presenter.keepEditing() } },
+        // A 버리기 the Presenter refused (a sent save) leaves the prompt up: it goes back too (review M1).
+        onDismissed: { [weak owner] in
+            guard let owner else { return }
+            if !answer.discarded || owner.state.discardPrompt { owner.presenter.keepEditing() }
+        },
         onDropped: { [weak owner] in owner?.presenter.keepEditing() },
         onConfirm: { [weak owner] in
             answer.discarded = true
@@ -55,13 +59,17 @@ struct DeleteConfirmCard: View {
     #else
     @State private var help = false
     #endif
+    @State private var lastShown: DeleteConfirmState?
 
     var body: some View {
         let state = owner.state
-        let phase = state.delete?.phase
+        // While the card fades out `delete` is already nil: it keeps drawing the last state (review M2).
+        let confirm = state.delete ?? lastShown
+        let phase = confirm?.phase
         let loading = phase == .loadingImpact || phase == nil
         let deleting = phase == .deleting
-        let purpose = state.delete?.impact?.purpose
+        let purpose = confirm?.impact?.purpose
+        let processing = state.item.map { DetailKinds.shared.of(item: $0).kind == .processing } ?? false
         VStack(alignment: .leading, spacing: WishlistTokens.Space.s12) {
             HStack(spacing: WishlistTokens.Space.s8) {
                 WLText(String(localized: "edit.delete.title"), wlSheetTitleStyle, color: c.text)
@@ -97,7 +105,7 @@ struct DeleteConfirmCard: View {
                 }
                 .padding(.leading, 4)
                 if help {
-                    DeleteHelpText(purpose: purpose?.name, remaining: purpose?.remainingCount ?? 0)
+                    DeleteHelpText(purpose: purpose?.name, remaining: purpose?.remainingCount ?? 0, processing: processing)
                         .padding(.vertical, WishlistTokens.Space.s12)
                         .padding(.horizontal, WishlistTokens.Space.s16)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -133,6 +141,9 @@ struct DeleteConfirmCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(c.sheet, in: RoundedRectangle(cornerRadius: WishlistTokens.Radius.xl, style: .continuous))
         .animation(nil, value: help)
+        .onChange(of: owner.state.delete, initial: true) { _, now in
+            if let now { lastShown = now }
+        }
     }
 }
 
@@ -173,11 +184,12 @@ private struct DeleteTargetRow: View {
 private struct DeleteHelpText: View {
     let purpose: String?
     let remaining: Int32
+    let processing: Bool
 
     @Environment(\.wlColors) private var c
 
     var body: some View {
-        let lines = EditText.deleteHelp(purpose: purpose, remaining: remaining).map { $0.resolve() }
+        let lines = EditText.deleteHelp(purpose: purpose, remaining: remaining, processing: processing).map { $0.resolve() }
         let bold = EditText.deleteHelpEmphasis(purpose: purpose, remaining: remaining)
         let text = lines.enumerated().reduce(Text("")) { acc, pair in
             let (index, line) = pair

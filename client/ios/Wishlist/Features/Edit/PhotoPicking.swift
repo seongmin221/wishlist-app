@@ -9,17 +9,37 @@ extension ItemDetailPresenterOwner {
     /// Nothing happens when the edit ended meanwhile.
     func pickPhoto(data: Data) async -> Bool {
         guard state.draft != nil, !state.saving else { return true }
-        encodingPhoto = true
-        let jpeg = await Task.detached(priority: .userInitiated) { JpegEncoder.encode(data) }.value
-        guard let jpeg, state.draft != nil, !state.saving else {
-            encodingPhoto = false
-            return jpeg != nil
+        let id = beginPick()
+        let encoded = await Task.detached(priority: .userInitiated) { () -> (Data, UIImage?)? in
+            guard let jpeg = JpegEncoder.encode(data) else { return nil }
+            // Decoded here, not at first draw on the main thread.
+            return (jpeg, UIImage(data: jpeg)?.preparingForDisplay())
+        }.value
+        guard let encoded else {
+            dropPick(id)
+            return false
         }
-        pickedPreview = UIImage(data: jpeg)
+        let (jpeg, preview) = encoded
+        // The edit ended, a save started, or a newer pick replaced this one meanwhile.
+        guard state.draft != nil, !state.saving, pick.sent(id) else {
+            dropPick(id)
+            return true
+        }
+        pickedPreview = preview
         presenter.pickPhoto(photo: PhotoBytesIosKt.photoBytes(data: jpeg))
-        // `encodingPhoto` stays until the draft shows the pick (see `apply`), so the preview is not dropped in between.
-        awaitingPick = true
         return true
+    }
+
+    /// Starts a pending pick over the draft's current photo (`PhotoPickTracker`).
+    func beginPick() -> Int {
+        previewBeforePick = pickedPreview
+        return pick.begin(currentToken: (state.draft?.photo as? PhotoDraftPicked)?.token)
+    }
+
+    private func dropPick(_ id: Int) {
+        guard pick.pending?.id == id else { return }
+        pick.cancel(id)
+        pickedPreview = previewBeforePick
     }
 
     /// `고른 사진 빼기`.

@@ -63,7 +63,7 @@ struct ProductFillContent: View {
     var body: some View {
         let state = owner.state
         let host = DisplayFormat.shared.host(url: item.sourceUrl)
-        let layer = DetailPhotoLayer.of(state.draft?.photo, encoding: owner.encodingPhoto)
+        let layer = DetailPhotoLayer.of(state.draft?.photo, encoding: owner.photoBusy)
         let canEdit = item.allowedActions.contains(.edit) || item.allowedActions.contains(.manualComplete)
         if showPhoto {
             if remotePhotoURL(item.product.imageUrl) != nil || layer != .none {
@@ -72,7 +72,7 @@ struct ProductFillContent: View {
                     .contentShape(Rectangle())
                     .onTapGesture { if !editing, canEdit { owner.presenter.startEdit() } }
             } else {
-                FillPhotoArea(enabled: canEdit && !state.saving) {
+                FillPhotoArea(enabled: canEdit && !state.saving && !owner.photoBusy) {
                     if editing { owner.photoPickerShown = true } else { owner.presenter.startEdit() }
                 }
             }
@@ -130,7 +130,7 @@ struct DetailEditPhotoLayer: View {
 
     var body: some View {
         let state = owner.state
-        let layer = DetailPhotoLayer.of(state.draft?.photo, encoding: owner.encodingPhoto)
+        let layer = DetailPhotoLayer.of(state.draft?.photo, encoding: owner.photoBusy)
         let shape = RoundedRectangle(cornerRadius: WishlistTokens.Radius.m, style: .continuous)
         ZStack {
             if layer.showsPreview, let preview = owner.pickedPreview {
@@ -144,7 +144,8 @@ struct DetailEditPhotoLayer: View {
             case .failed: PhotoFailedPanel(owner: owner)
             default: EmptyView()
             }
-            if editing, layer != .failed {
+            // Not while a pick is on its way (busy): a second pick could land before the first one.
+            if editing, layer != .failed, layer != .busy {
                 PhotoChangePill(owner: owner, item: item, removed: layer == .removed)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                     .padding(WishlistTokens.Space.s12)
@@ -301,6 +302,7 @@ private struct FillPhotoArea: View {
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
+        .opacity(enabled ? 1 : wlDisabledOpacity)
         .padding(.horizontal, WishlistTokens.Space.screenMargin)
     }
 }
@@ -333,6 +335,7 @@ private struct FillDashedRow: View {
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
+        .opacity(enabled ? 1 : wlDisabledOpacity)
         .accessibilityElement(children: .combine)
     }
 }
@@ -515,6 +518,9 @@ struct DetailEditBar: View {
 
     var body: some View {
         let saving = owner.state.saving
+        // 저장 also waits while a picked photo is still encoding on the device (review I1): the Presenter does not
+        // hold that pick yet, so a save now would go without it. Uploading after the pick, the Presenter waits itself.
+        let waiting = saving || owner.photoBusy
         GeometryReader { geo in
             let unit = max(0, geo.size.width - 10) / 3
             HStack(spacing: 10) {
@@ -527,7 +533,7 @@ struct DetailEditBar: View {
                 .buttonStyle(.plain)
                 Button { owner.presenter.save() } label: {
                     ZStack {
-                        if saving {
+                        if waiting {
                             ProgressView().tint(c.onInverse)
                         } else {
                             WLText(String(localized: "edit.save"), .button, color: c.onInverse, alignment: .center, maxLines: 1)
@@ -538,8 +544,8 @@ struct DetailEditBar: View {
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .disabled(saving)
-                .accessibilityLabel(String(localized: saving ? "edit.saving" : "edit.save"))
+                .disabled(waiting)
+                .accessibilityLabel(String(localized: waiting ? "edit.saving" : "edit.save"))
             }
         }
         .frame(height: DetailLayout.barButton)

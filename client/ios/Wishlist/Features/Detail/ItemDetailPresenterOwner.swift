@@ -23,12 +23,16 @@ final class ItemDetailPresenterOwner {
     private(set) var state: ItemDetailState = .companion.Initial
     /// C8: the picked photo's local preview while the draft holds that pick (`PhotoPicking`).
     var pickedPreview: UIImage?
-    /// C8: the picked photo is still being encoded (before `pickPhoto`).
-    var encodingPhoto = false
+    /// C8: a pick the Presenter does not hold yet (encoding, or sent and not in the draft): 저장 and 사진 변경 wait.
+    var pick = PhotoPickTracker()
+    /// The preview before the pending pick, put back if that pick never lands.
+    @ObservationIgnored var previewBeforePick: UIImage?
+    /// Bumped when a pick was dropped (encoding failed, or a save ran without it); the screen says so.
+    private(set) var photoDropNotices = 0
+    /// C8: a local pick is still on its way to the draft.
+    var photoBusy: Bool { pick.busy }
     /// C8: the photo picker is up (any edit view may ask for it; `DetailEditHost` presents it).
     var photoPickerShown = false
-    /// `pickPhoto` was sent; `encodingPhoto` ends once the draft shows a pick (or the edit ended).
-    @ObservationIgnored var awaitingPick = false
     /// A state other than Initial was seen (the first load started), so a later Initial means the account moved on.
     @ObservationIgnored private(set) var seenWork = false
 
@@ -135,12 +139,16 @@ final class ItemDetailPresenterOwner {
         error = state.error
         loading = state.loading
         self.state = state
-        if awaitingPick, state.draft == nil || state.draft?.photo is PhotoDraftPicked {
-            awaitingPick = false
-            encodingPhoto = false
+        let token = (state.draft?.photo as? PhotoDraftPicked)?.token
+        switch pick.observe(editing: state.draft != nil, token: token, saving: state.saving) {
+        case .dropped:
+            pickedPreview = previewBeforePick
+            photoDropNotices += 1
+        case .none, .landed, .ended:
+            break
         }
         // The preview belongs to the pick the draft holds; a revert, a discard or a saved edit drops it.
-        if !encodingPhoto, !(state.draft?.photo is PhotoDraftPicked) { pickedPreview = nil }
+        if !pick.busy, token == nil { pickedPreview = nil }
         if takeRefreshNotice(item: state.item, loading: state.loading, error: state.error) { refreshNotices += 1 }
     }
 }

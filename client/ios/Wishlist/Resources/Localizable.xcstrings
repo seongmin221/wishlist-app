@@ -5368,6 +5368,23 @@
           }
         }
       }
+    },
+    "edit.delete.help.no.purpose.item": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "목적에 연결되지 않은 상품이라 다른 곳은 바뀌지 않아요."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It isn't linked to a purpose, so nothing else changes."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

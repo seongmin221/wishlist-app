@@ -15,7 +15,8 @@ import UIKit
 /// notice) · `save-failed` (ITEM-04 fails NETWORK) · `processing-menu` (⋯ of an item still analyzing).
 /// Runs (state changes through the same intents a tap sends): `edit-save` · `fill-save` · `purpose-pick` ·
 /// `purpose-unlink` · `purpose-create` · `discard-confirm` · `delete-run` · `delete-failed` (ITEM-05 NETWORK) ·
-/// `photo-picker` (system picker open) · `photo-save` · `photo-remove`.
+/// `photo-picker` (system picker open) · `photo-save` · `photo-remove` · `photo-failed-real` / `photo-retry-real`
+/// (MEDIA-01 fails once, then 다시 시도) · `fill-reanalyze` / `fill-reanalyze-run` (REANALYZE allowed, then 다시 분석).
 /// Cold start only. RELEASE never compiles it.
 enum C8DebugScreens {
     static let key = "wl.c8.screen"
@@ -37,13 +38,18 @@ enum C8DebugScreens {
         let kind = { (item: WishlistItem) in DetailKinds.shared.of(item: item).kind }
         let target: WishlistItem?
         switch screen {
-        case "fill", "fill-edit", "fill-save": target = await groupItems(runtime, .informationCompletion).first { kind($0) == .incomplete }
+        case "fill", "fill-edit", "fill-save", "fill-reanalyze", "fill-reanalyze-run": target = await groupItems(runtime, .informationCompletion).first { kind($0) == .incomplete }
         case "processing-menu": target = await groupItems(runtime, .analysisInProgress).first { kind($0) == .processing }
         default: target = items.first { kind($0) == .ready && $0.purpose.id != nil && $0.allowedActions.contains(.edit) }
         }
         guard let target else {
             log.error("c8 screen \(screen, privacy: .public): no seed item (\(items.count) items)")
             return
+        }
+        if screen.hasPrefix("fill-reanalyze") {
+            // FAILED_RETRYABLE in the Fake, so REANALYZE is allowed when the detail loads.
+            let made = try? await runtime.debugControls()?.makeReanalyzable(itemId: target.id)
+            log.info("c8 make reanalyzable: \(String(describing: made), privacy: .public)")
         }
         navigator.push(AppDestination.item(target.id).route, sourceKey: "debug/c8")
         try? await Task.sleep(for: .milliseconds(900))
@@ -75,15 +81,38 @@ enum C8DebugScreens {
             try? await Task.sleep(for: .milliseconds(300))
             presenter.cancelEdit()
         case "uploading":
+            // A pick still encoding (never sent): the spinner, and 저장 waiting.
             await edit()
+            _ = owner.beginPick()
             owner.pickedPreview = sample()
-            owner.encodingPhoto = true
         case "photo-failed":
+            // Bytes KMP's JpegPhoto.prepare refuses → FAILED.
             await edit()
+            let pick = owner.beginPick()
             owner.pickedPreview = sample()
-            owner.encodingPhoto = true
-            owner.awaitingPick = true
+            _ = owner.pick.sent(pick)
             presenter.pickPhoto(photo: PhotoBytesIosKt.photoBytes(data: Data("not a jpeg".utf8)))
+        case "photo-failed-real", "photo-retry-real":
+            // The real path with MEDIA-01 failing once (NETWORK) → FAILED; `photo-retry-real` then sends 다시 시도
+            // (`retryPhoto`, a new MEDIA-01 key) and saves once READY.
+            await edit()
+            runtime.debugControls()?.failNextItemMutation(api: .media01, kind: .network, code: nil)
+            guard let data = sample().jpegData(compressionQuality: 0.9) else { return }
+            _ = await owner.pickPhoto(data: data)
+            for _ in 0..<200 where DetailPhotoLayer.of(owner.state.draft?.photo, encoding: owner.photoBusy) != .failed {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            guard screen == "photo-retry-real" else { break }
+            try? await Task.sleep(for: .milliseconds(2500))
+            presenter.retryPhoto()
+            for _ in 0..<200 where DetailPhotoLayer.of(owner.state.draft?.photo, encoding: owner.photoBusy) != .ready {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            presenter.save()
+        case "fill-reanalyze-run":
+            // 다시 분석 (ITEM-06): the item becomes 분석 중.
+            try? await Task.sleep(for: .milliseconds(2500))
+            presenter.reanalyze()
         case "conflict":
             await edit()
             let elsewhere = try? await runtime.debugControls()?.editItemElsewhere(itemId: target.id, name: "다른 기기에서 바꾼 이름")
@@ -153,7 +182,7 @@ enum C8DebugScreens {
             if screen == "photo-save" {
                 guard let data = sample().jpegData(compressionQuality: 0.9) else { return }
                 _ = await owner.pickPhoto(data: data)
-                for _ in 0..<200 where DetailPhotoLayer.of(owner.state.draft?.photo, encoding: owner.encodingPhoto) != .ready {
+                for _ in 0..<200 where DetailPhotoLayer.of(owner.state.draft?.photo, encoding: owner.photoBusy) != .ready {
                     try? await Task.sleep(for: .milliseconds(50))
                 }
             } else {

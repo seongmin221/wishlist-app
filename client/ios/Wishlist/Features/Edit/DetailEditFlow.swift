@@ -42,6 +42,7 @@ struct DetailEditHost: ViewModifier {
             .onChange(of: state.delete != nil, initial: true) { _, open in
                 if open { openDelete() } else { closeDelete() }
             }
+            .onChange(of: owner.photoDropNotices) { _, _ in show(DetailLine("edit.photo.failed")) }
             // The edit ended (saved, discarded, or no longer possible): the picker must not open for it.
             .onChange(of: state.draft == nil) { _, ended in
                 if ended { owner.photoPickerShown = false }

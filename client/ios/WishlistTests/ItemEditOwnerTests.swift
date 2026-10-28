@@ -140,7 +140,7 @@ final class ItemEditOwnerTests: XCTestCase {
         XCTAssertTrue(picked)
         XCTAssertNotNil(owner.pickedPreview)
         await SharedTestRuntime.eventually(timeout: 10) {
-            DetailPhotoLayer.of(owner.state.draft?.photo, encoding: owner.encodingPhoto) == .ready
+            DetailPhotoLayer.of(owner.state.draft?.photo, encoding: owner.photoBusy) == .ready
         }
         XCTAssertNotNil(owner.pickedPreview)
 
@@ -149,8 +149,49 @@ final class ItemEditOwnerTests: XCTestCase {
 
         let unreadable = await owner.pickPhoto(data: Data("no image".utf8))
         XCTAssertFalse(unreadable)
+        XCTAssertFalse(owner.photoBusy)
+        XCTAssertNil(owner.pickedPreview)
         owner.presenter.discardEdit()
         await SharedTestRuntime.eventually { owner.state.draft == nil }
+    }
+
+    /// Review I1: while a pick is still on its way the owner is busy (저장 and 사진 변경 wait), and it stops being
+    /// busy only once the draft holds that pick; a MEDIA-01 failure then shows FAILED and 다시 시도 recovers.
+    @MainActor
+    func testBusyUntilThePickLandsAndARealUploadFailureRetries() async throws {
+        let runtime = await SharedTestRuntime.readyDebug()
+        defer { runtime.close() }
+        let item = try await editableItem(runtime)
+        let owner = await loadedOwner(runtime, item)
+        defer { owner.close() }
+
+        owner.presenter.startEdit()
+        await SharedTestRuntime.eventually { owner.state.draft != nil }
+        // A pick that began but was not sent keeps the owner busy whatever the draft shows.
+        let held = owner.beginPick()
+        XCTAssertTrue(owner.photoBusy)
+        XCTAssertEqual(DetailPhotoLayer.of(owner.state.draft?.photo, encoding: owner.photoBusy), .busy)
+        owner.presenter.setBrand(value: "C8 바쁨 확인")
+        await SharedTestRuntime.eventually { owner.state.draft?.brand == "C8 바쁨 확인" }
+        XCTAssertTrue(owner.photoBusy)
+        owner.pick.cancel(held)
+        XCTAssertFalse(owner.photoBusy)
+
+        try XCTUnwrap(runtime.debugControls()).failNextItemMutation(api: .media01, kind: .network, code: nil)
+        let picked = await owner.pickPhoto(data: try XCTUnwrap(Self.photo()))
+        XCTAssertTrue(picked)
+        await SharedTestRuntime.eventually(timeout: 10) {
+            DetailPhotoLayer.of(owner.state.draft?.photo, encoding: owner.photoBusy) == .failed
+        }
+        XCTAssertFalse(owner.photoBusy)
+        XCTAssertNotNil(owner.pickedPreview)
+
+        owner.presenter.retryPhoto()
+        await SharedTestRuntime.eventually(timeout: 10) {
+            DetailPhotoLayer.of(owner.state.draft?.photo, encoding: owner.photoBusy) == .ready
+        }
+        owner.presenter.discardEdit()
+        await SharedTestRuntime.eventually { owner.state.draft == nil && owner.pickedPreview == nil }
     }
 
     private static func photo() -> Data? {
