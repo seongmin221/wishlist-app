@@ -27,7 +27,7 @@ final class FlowSaveTests: XCTestCase {
     func testNoticeCopyPerFlow() throws {
         let offline = ClientError(kind: .network, code: nil, requestId: nil, currentVersion: nil, retryAfterSeconds: nil, fields: [], reason: nil)
         let limited = ClientError(kind: .rateLimited, code: nil, requestId: nil, currentVersion: nil, retryAfterSeconds: KotlinLong(value: 20), fields: [], reason: nil)
-        XCTAssertEqual(FlowSaveText.notice(.saveFailed, flow: .review, error: offline).resolve(try ko()), "저장하지 못해서 이 상품을 다시 보여 드려요")
+        XCTAssertEqual(FlowSaveText.notice(.saveFailed, flow: .review, error: offline).resolve(try ko()), "저장하지 못해 이 상품을 다시 보여 드려요")
         XCTAssertEqual(FlowSaveText.notice(.saveFailed, flow: .fill, error: offline).key, "edit.notice.save.offline")
         XCTAssertEqual(FlowSaveText.notice(.saveFailed, flow: .fill, error: nil).key, "edit.notice.save.failed")
         XCTAssertEqual(FlowSaveText.notice(.changedElsewhere, flow: .review, error: nil).key, "flow.notice.review.changed")
@@ -35,6 +35,26 @@ final class FlowSaveTests: XCTestCase {
         XCTAssertEqual(FlowSaveText.notice(.photoFailed, flow: .fill, error: nil).key, "edit.photo.failed")
         XCTAssertEqual(FlowSaveText.notice(.reanalyzeLimited, flow: .fill, error: limited).resolve(try ko()), "20초 뒤에 다시 분석할 수 있어요")
         XCTAssertEqual(FlowSaveText.notice(.reanalyzeFailed, flow: .fill, error: nil).key, "edit.notice.reanalyze.failed")
+    }
+
+    /// Final review M3: one C8 copy table for both platforms (Android `FlowTextTest.the_c8_copy_table_matches_ios`).
+    func testC8CopyTable() throws {
+        let ko = try ko()
+        let offline = ClientError(kind: .network, code: nil, requestId: nil, currentVersion: nil, retryAfterSeconds: nil, fields: [], reason: nil)
+        let server = ClientError(kind: .server, code: nil, requestId: nil, currentVersion: nil, retryAfterSeconds: nil, fields: [], reason: nil)
+        let limited = ClientError(kind: .rateLimited, code: nil, requestId: nil, currentVersion: nil, retryAfterSeconds: nil, fields: [], reason: nil)
+        let after = ClientError(kind: .rateLimited, code: nil, requestId: nil, currentVersion: nil, retryAfterSeconds: KotlinLong(value: 20), fields: [], reason: nil)
+        XCTAssertEqual(FlowSaveText.notice(.saveFailed, flow: .review, error: server).resolve(ko), "저장하지 못해 이 상품을 다시 보여 드려요")
+        XCTAssertEqual(FlowSaveText.notice(.saveFailed, flow: .fill, error: server).resolve(ko), "저장하지 못했어요. 다시 시도해 주세요")
+        XCTAssertEqual(FlowSaveText.notice(.saveFailed, flow: .fill, error: offline).resolve(ko), "연결이 불안정해 저장하지 못했어요. 다시 저장해 주세요")
+        XCTAssertEqual(FlowSaveText.notice(.reanalyzeLimited, flow: .fill, error: limited).resolve(ko), "잠시 뒤에 다시 분석할 수 있어요")
+        XCTAssertEqual(FlowSaveText.notice(.reanalyzeLimited, flow: .fill, error: after).resolve(ko), "20초 뒤에 다시 분석할 수 있어요")
+        XCTAssertEqual(FlowSaveText.notice(.reanalyzeFailed, flow: .fill, error: nil).resolve(ko), "다시 분석을 시작하지 못했어요")
+        XCTAssertEqual(FlowSaveText.notice(.photoFailed, flow: .fill, error: nil).resolve(ko), "사진을 올리지 못했어요")
+        XCTAssertEqual(EditText.notice(.reanalyzeFailed, error: nil).resolve(ko), "다시 분석을 시작하지 못했어요")
+        XCTAssertEqual(EditText.notice(.actionFailed, error: nil).resolve(ko), "지우지 못했어요")
+        XCTAssertEqual(DetailLine("edit.photo.unreadable").resolve(ko), "이 사진을 열 수 없어요")
+        XCTAssertEqual(DetailLine("edit.photo.uploading").resolve(ko), "사진을 올리는 중")
     }
 
     // MARK: Owner over the Fake

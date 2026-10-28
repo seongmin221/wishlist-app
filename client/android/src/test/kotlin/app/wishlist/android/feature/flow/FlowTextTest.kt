@@ -119,7 +119,32 @@ class FlowTextTest {
         assertEquals(ResText(R.string.edit_notice_reanalyze_limited, 20L),
             HomeFlowText.notice(FlowNotice.REANALYZE_LIMITED, ClientError(ErrorKind.RATE_LIMITED, retryAfterSeconds = 20), review = false))
         assertEquals(ResText(R.string.flow_notice_reanalyze_failed), HomeFlowText.notice(FlowNotice.REANALYZE_FAILED, null, review = false))
-        assertEquals("저장하지 못해 카드를 다시 앞에 놓았어요", ko.format("flow_notice_returned"))
+        assertEquals("저장하지 못해 이 상품을 다시 보여 드려요", ko.format("flow_notice_returned"))
+    }
+
+    /** Final review M3: one C8 copy table for both platforms (iOS `FlowSaveTests.testC8CopyTable` checks the same lines). */
+    @Test fun the_c8_copy_table_matches_ios() {
+        val edit = StringsXml.load("src/main/res/values/edit_strings.xml")
+        val flow = ko
+        val notice = { kind: FlowNotice, error: ClientError?, review: Boolean ->
+            val text = HomeFlowText.notice(kind, error, review)
+            val name = R.string::class.java.fields.first { it.getInt(null) == text.res }.name
+            val file = if (name.startsWith("flow_")) flow else edit
+            file.format(name, *(listOfNotNull(text.arg) + text.args).toTypedArray())
+        }
+        assertEquals("저장하지 못해 이 상품을 다시 보여 드려요", notice(FlowNotice.SAVE_FAILED, null, true))
+        assertEquals("저장하지 못했어요. 다시 시도해 주세요", notice(FlowNotice.SAVE_FAILED, ClientError(ErrorKind.SERVER), false))
+        assertEquals("연결이 불안정해 저장하지 못했어요. 다시 저장해 주세요", notice(FlowNotice.SAVE_FAILED, ClientError(ErrorKind.NETWORK), false))
+        assertEquals("잠시 뒤에 다시 분석할 수 있어요", notice(FlowNotice.REANALYZE_LIMITED, ClientError(ErrorKind.RATE_LIMITED), false))
+        assertEquals("20초 뒤에 다시 분석할 수 있어요",
+            notice(FlowNotice.REANALYZE_LIMITED, ClientError(ErrorKind.RATE_LIMITED, retryAfterSeconds = 20), false))
+        assertEquals("다시 분석을 시작하지 못했어요", notice(FlowNotice.REANALYZE_FAILED, null, false))
+        assertEquals("사진을 올리지 못했어요", notice(FlowNotice.PHOTO_FAILED, null, false))
+        // Detail lines of the same meaning, and the platform's own lines.
+        assertEquals("다시 분석을 시작하지 못했어요", edit.format("edit_notice_reanalyze_failed"))
+        assertEquals("지우지 못했어요", edit.format("edit_notice_delete_failed"))
+        assertEquals("이 사진을 열 수 없어요", edit.format("edit_notice_photo_unreadable"))
+        assertEquals("사진을 올리는 중", edit.format("edit_photo_uploading"))
     }
 
     @Test fun reanalyze_only_when_the_server_allows_it() {

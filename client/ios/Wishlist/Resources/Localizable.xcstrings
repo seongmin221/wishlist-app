@@ -4542,7 +4542,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "사진을 올리는 중이에요"
+            "value": "사진을 올리는 중"
           }
         },
         "en": {
@@ -4831,13 +4831,13 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "저장하지 못했어요. 다시 저장해 주세요"
+            "value": "저장하지 못했어요. 다시 시도해 주세요"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn't save. Please save again"
+            "value": "Couldn't save. Please try again"
           }
         }
       }
@@ -4916,13 +4916,13 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "삭제하지 못했어요. 다시 시도해 주세요"
+            "value": "지우지 못했어요"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn't delete. Please try again"
+            "value": "Couldn't delete"
           }
         }
       }
@@ -5375,7 +5375,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "저장하지 못해서 이 상품을 다시 보여 드려요"
+            "value": "저장하지 못해 이 상품을 다시 보여 드려요"
           }
         },
         "en": {

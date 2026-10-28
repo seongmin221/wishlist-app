@@ -50,9 +50,9 @@
     <string name="flow_fill_save_next">Save and next</string>
     <string name="flow_fill_summary_reanalyzed">Saved %1$d · Skipped %2$d · Analyzing again %3$d</string>
     <string name="flow_saving_last">Saving your last decisions</string>
-    <string name="flow_notice_returned">Couldn\'t save, so the card is back in front</string>
+    <string name="flow_notice_returned">Couldn\'t save, so this item is back</string>
     <string name="flow_notice_changed">Changes made elsewhere were loaded. Check them and decide again</string>
-    <string name="flow_notice_reanalyze_failed">Couldn\'t start analyzing again</string>
+    <string name="flow_notice_reanalyze_failed">Couldn\'t start the analysis again</string>
     <string name="flow_fill_photo_change">Change photo</string>
     <string name="flow_in_progress">In progress</string>
 </resources>
