@@ -58,7 +58,6 @@ import app.wishlist.android.designsystem.WishlistTokens
 import app.wishlist.android.feature.detail.DetailText
 import app.wishlist.android.feature.detail.ProductPhoto
 import app.wishlist.android.feature.purpose.purposeCandidateTitleFallback
-import app.wishlist.shared.model.WishlistItem
 import app.wishlist.shared.presentation.HomeFlowCard
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -77,12 +76,13 @@ private val CardShape = RoundedCornerShape(WishlistTokens.Radius.l)
 internal data class LeavingCard(val card: HomeFlowCard, val direction: ThrowDecision, val fromX: Float, val fromRotation: Float)
 
 /**
- * The review stack's motion state (motion.md §4). [throwCard] starts the exit of the top card, records the
- * pass right away (the counter changes at the start) and locks input until the 340 ms exit ends. The next
- * stack comes forward 40 ms later over 300 `emphasized`.
+ * The review stack's motion state (motion.md §4). [throwCard] starts the exit of the top card, sends the
+ * decision right away ([onThrow]: right = `confirm()`, left = `defer()`; C8 spec answer 2, optimistic — the
+ * counter changes at the start) and locks input until the 340 ms exit ends. The next stack comes forward
+ * 40 ms later over 300 `emphasized`.
  */
 @Stable
-internal class ReviewStackMotion(private val scope: CoroutineScope, private val onPass: () -> Unit) {
+internal class ReviewStackMotion(private val scope: CoroutineScope, private val onThrow: (ThrowDecision) -> Unit) {
     var leaving by mutableStateOf<LeavingCard?>(null)
         private set
 
@@ -101,7 +101,7 @@ internal class ReviewStackMotion(private val scope: CoroutineScope, private val 
         if (locked || direction == ThrowDecision.Return) return
         val fromX = dragX.value
         leaving = LeavingCard(card, direction, fromX, CardThrowMath.rotationFor(fromX, widthDp))
-        onPass()
+        onThrow(direction)
         scope.launch {
             dragX.snapTo(0f)
             exit.snapTo(0f)
@@ -139,7 +139,14 @@ internal class ReviewStackMotion(private val scope: CoroutineScope, private val 
  * `translateX(dx)`, `rotate(dx / W × 16°)`(회전 중심 가로 50%·세로 90%)로 움직인다. 나가는 카드는 묶음 위에 따로 그린다.
  */
 @Composable
-internal fun ReviewCardStack(current: HomeFlowCard?, upcoming: Int, motion: ReviewStackMotion, modifier: Modifier = Modifier) {
+internal fun ReviewCardStack(
+    current: HomeFlowCard?,
+    upcoming: Int,
+    motion: ReviewStackMotion,
+    modifier: Modifier = Modifier,
+    onChangeCategory: (HomeFlowCard) -> Unit = {},
+    onChangePurpose: (HomeFlowCard) -> Unit = {},
+) {
     val density = LocalDensity.current
     BoxWithConstraints(modifier) {
         val widthDp = maxWidth.value
@@ -177,12 +184,14 @@ internal fun ReviewCardStack(current: HomeFlowCard?, upcoming: Int, motion: Revi
                         },
                 ) {
                     ReviewCard(
-                        top.item,
+                        top,
                         Modifier.graphicsLayer {
                             translationX = motion.dragX.value * density.density
                             rotationZ = CardThrowMath.rotationFor(motion.dragX.value, widthDp)
                             transformOrigin = TransformOrigin(0.5f, 0.9f)
                         },
+                        onChangeCategory = { onChangeCategory(top) },
+                        onChangePurpose = { onChangePurpose(top) },
                     )
                 }
             }
@@ -190,7 +199,7 @@ internal fun ReviewCardStack(current: HomeFlowCard?, upcoming: Int, motion: Revi
         motion.leaving?.let { leaving ->
             val sign = if (leaving.direction == ThrowDecision.Right) 1f else -1f
             ReviewCard(
-                leaving.card.item,
+                leaving.card,
                 Modifier.graphicsLayer {
                     val p = motion.exit.value
                     translationX = lerp(leaving.fromX, sign * CardThrowMath.EXIT_DISTANCE, p) * density.density
@@ -231,10 +240,18 @@ private fun Modifier.inset(top: Dp, horizontal: Dp, bottomOutset: Dp): Modifier 
 
 /**
  * 리뷰 카드(보드 article): 카드색 + 1.5 선, 안 여백 12. 1:1 사진(모서리 20, 여백 32에 원래 비율) · 이름 18/700 · 가격 20/700 ·
- * 카테고리·목적 줄(`변경`은 C8 비활성) · AI 설명 한 줄. 중복 비교 줄(C10)은 그리지 않는다. 화면이 낮으면 사진이 줄어든다.
+ * 카테고리·목적 줄 · AI 설명 한 줄. 중복 비교 줄(C10)은 그리지 않는다. 화면이 낮으면 사진이 줄어든다.
+ * C8: 줄 값은 카드 초안(`변경`, spec 사용자 답변 1)이 상품 값보다 앞이다. `변경`은 카테고리 시트·목적 시트를 연다
+ * ([onChangeCategory]/[onChangePurpose]가 null이면, 예: 날아가는 카드, 흐리게 둔다).
  */
 @Composable
-internal fun ReviewCard(item: WishlistItem, modifier: Modifier = Modifier) {
+internal fun ReviewCard(
+    card: HomeFlowCard,
+    modifier: Modifier = Modifier,
+    onChangeCategory: (() -> Unit)? = null,
+    onChangePurpose: (() -> Unit)? = null,
+) {
+    val item = card.item
     val c = LocalWLColors.current
     Column(
         modifier
@@ -251,6 +268,7 @@ internal fun ReviewCard(item: WishlistItem, modifier: Modifier = Modifier) {
                 Modifier.aspectRatio(1f, matchHeightConstraintsFirst = true).clip(RoundedCornerShape(WishlistTokens.Radius.m)),
                 contentScale = ContentScale.Fit,
                 imagePadding = 32.dp,
+                cacheKey = item.product.imageKey,
             )
         }
         Column(Modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -265,17 +283,18 @@ internal fun ReviewCard(item: WishlistItem, modifier: Modifier = Modifier) {
             PriceText(item.product.price?.canonical, item.product.currency, style = WLType.price.copy(fontSize = 20.sp))
         }
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            val categoryName = item.category.name
-            ReviewFieldRow(stringResource(R.string.flow_review_category)) {
+            val categoryName = HomeFlowText.reviewCategory(card)
+            ReviewFieldRow(stringResource(R.string.flow_review_category), onChangeCategory) {
                 WLText(
                     categoryName ?: stringResource(R.string.home_preview_no_category), ReviewValue,
                     color = if (categoryName != null) c.text else c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
-            val purposeName = item.purpose.name?.takeIf { item.purpose.id != null }
-            ReviewFieldRow(stringResource(R.string.flow_review_purpose)) {
+            val purpose = HomeFlowText.reviewPurpose(card)
+            val purposeName = purpose?.name
+            ReviewFieldRow(stringResource(R.string.flow_review_purpose), onChangePurpose) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (purposeName != null) DetailText.purposeColor(item.purpose.colorKey)?.let { PurposeDot(it) }
+                    if (purpose != null) DetailText.purposeColor(purpose.colorKey)?.let { PurposeDot(it) }
                     WLText(
                         purposeName ?: stringResource(R.string.category_card_no_purpose), ReviewValue,
                         color = if (purposeName != null) c.text else c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -284,7 +303,7 @@ internal fun ReviewCard(item: WishlistItem, modifier: Modifier = Modifier) {
             }
         }
         Box(Modifier.fillMaxWidth().height(44.dp), contentAlignment = Alignment.CenterStart) {
-            HomeFlowText.aiLine(item.category.source, item.purpose.source)?.let {
+            HomeFlowText.aiLine(card)?.let {
                 WLText(stringResource(it), WLType.body.copy(fontSize = 13.sp, lineHeight = 1.4.em), Modifier.padding(horizontal = 4.dp), color = c.textSecondary)
             }
         }
@@ -293,9 +312,9 @@ internal fun ReviewCard(item: WishlistItem, modifier: Modifier = Modifier) {
 
 private val ReviewValue = WLType.bodyStrong.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold)
 
-/** 카드 안 줄: 묶음 면 위 13 보조색 이름(최소 52) · 15/700 값 · `변경`(14 보조색, C8 비활성 — 흐림·"사용할 수 없음"). */
+/** 카드 안 줄: 묶음 면 위 13 보조색 이름(최소 52) · 15/700 값 · `변경`(14 보조색, [onChange]가 없으면 흐림·"사용할 수 없음"). */
 @Composable
-private fun ReviewFieldRow(label: String, value: @Composable () -> Unit) {
+private fun ReviewFieldRow(label: String, onChange: (() -> Unit)?, value: @Composable () -> Unit) {
     val c = LocalWLColors.current
     Row(
         Modifier
@@ -312,8 +331,9 @@ private fun ReviewFieldRow(label: String, value: @Composable () -> Unit) {
         Box(
             Modifier
                 .heightIn(min = WishlistTokens.Space.minTouch)
-                .unavailable()
-                .clickable(enabled = false, role = Role.Button) {}
+                .unavailable(onChange == null)
+                .clip(RoundedCornerShape(WishlistTokens.Radius.s))
+                .clickable(enabled = onChange != null, role = Role.Button, onClickLabel = label) { onChange?.invoke() }
                 .padding(horizontal = 12.dp),
             contentAlignment = Alignment.Center,
         ) {
@@ -324,10 +344,10 @@ private fun ReviewFieldRow(label: String, value: @Composable () -> Unit) {
 
 /** Keeps the stack's motion across recompositions of the flow screen. */
 @Composable
-internal fun rememberReviewStackMotion(onPass: () -> Unit): ReviewStackMotion {
+internal fun rememberReviewStackMotion(onThrow: (ThrowDecision) -> Unit): ReviewStackMotion {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val latest = androidx.compose.runtime.rememberUpdatedState(onPass)
-    return androidx.compose.runtime.remember(scope) { ReviewStackMotion(scope) { latest.value() } }
+    val latest = androidx.compose.runtime.rememberUpdatedState(onThrow)
+    return androidx.compose.runtime.remember(scope) { ReviewStackMotion(scope) { latest.value(it) } }
 }
 
 /** Resets a drag left over when the top card changed without a throw (foreground window). */

@@ -15,11 +15,10 @@
     <string name="home_refresh_failed">새로 불러오지 못했어요</string>
     <string name="home_purposes">비교 중인 목적</string>
     <string name="home_purposes_all">목적 전체</string>
-    <!-- FHomeReviewFlow / FHomeFillFlow (C7: passes only, nothing saved) -->
+    <!-- FHomeReviewFlow / FHomeFillFlow (C7 queue, C8 saving) -->
     <string name="flow_close">닫기</string>
     <string name="flow_position">%1$d / %2$d</string>
     <string name="flow_review_hint">오른쪽으로 밀면 확정, 왼쪽으로 밀면 보류</string>
-    <string name="flow_review_not_saved">확정·보류 저장은 다음 단계에서 연결돼요</string>
     <string name="flow_review_hold">보류</string>
     <string name="flow_review_confirm">확정</string>
     <string name="flow_review_category">카테고리</string>
@@ -30,9 +29,9 @@
     <string name="flow_ai_category">AI가 카테고리를 정했어요</string>
     <string name="flow_ai_purpose">AI가 목적을 연결했어요</string>
     <string name="flow_review_done">다 확인했어요</string>
-    <string name="flow_review_summary">넘김 %1$d</string>
+    <string name="flow_review_summary">확정 %1$d · 보류 %2$d</string>
     <string name="flow_fill_done">보완을 마쳤어요</string>
-    <string name="flow_fill_summary">건너뜀 %1$d</string>
+    <string name="flow_fill_summary">저장 %1$d · 건너뜀 %2$d</string>
     <string name="flow_home">홈으로</string>
     <string name="flow_restart">처음부터 다시 보기</string>
     <string name="flow_fill_reason_info">상품 정보를 가져오지 못했어요</string>
@@ -49,5 +48,10 @@
     <string name="flow_fill_category_choose">카테고리 선택</string>
     <string name="flow_fill_skip">건너뛰기</string>
     <string name="flow_fill_save_next">저장하고 다음</string>
-    <string name="flow_fill_not_saved">저장은 다음 단계에서 연결돼요</string>
+    <string name="flow_fill_summary_reanalyzed">저장 %1$d · 건너뜀 %2$d · 다시 분석 %3$d</string>
+    <string name="flow_saving_last">마지막 결정을 저장하고 있어요</string>
+    <string name="flow_notice_returned">저장하지 못해 카드를 다시 앞에 놓았어요</string>
+    <string name="flow_notice_changed">다른 곳에서 바뀐 내용을 불러왔어요. 확인한 뒤 다시 정해 주세요</string>
+    <string name="flow_notice_reanalyze_failed">다시 분석을 시작하지 못했어요</string>
+    <string name="flow_fill_photo_change">사진 변경</string>
 </resources>

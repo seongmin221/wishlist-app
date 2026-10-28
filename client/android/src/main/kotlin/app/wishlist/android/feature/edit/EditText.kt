@@ -61,9 +61,10 @@ internal object EditText {
         DetailNoticeKind.ACTION_FAILED -> ResText(if (deleteConfirmed) R.string.edit_notice_delete_failed else R.string.edit_notice_delete_impact_failed)
     }
 
+    /** [name]: the draft's name; an empty (whitespace-only) required name asks for one instead of quoting the limit. */
     @StringRes
-    fun fieldError(field: DraftField): Int = when (field) {
-        DraftField.NAME -> R.string.edit_error_name
+    fun fieldError(field: DraftField, name: String? = null): Int = when (field) {
+        DraftField.NAME -> if (name != null && name.isBlank()) R.string.edit_error_name_empty else R.string.edit_error_name
         DraftField.BRAND -> R.string.edit_error_brand
         DraftField.CATEGORY -> R.string.edit_error_category
         DraftField.PURPOSE -> R.string.edit_error_purpose

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -34,6 +35,14 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.wishlist.android.R
+import app.wishlist.shared.core.ClientError
+import app.wishlist.shared.core.ErrorKind
+import app.wishlist.shared.model.Change
+import app.wishlist.shared.model.ItemAction
+import app.wishlist.shared.presentation.HomeFlowPhase
+import app.wishlist.shared.presentation.FlowNotice
+import app.wishlist.shared.presentation.HomeFlowCard
+import app.wishlist.shared.presentation.HomeFlowState
 import app.wishlist.android.designsystem.DISABLED_ALPHA
 import app.wishlist.android.designsystem.LocalWLColors
 import app.wishlist.android.designsystem.LocalWLDark
@@ -52,16 +61,74 @@ import app.wishlist.shared.model.AnalysisStatus
 import app.wishlist.shared.model.RequiredAction
 import app.wishlist.shared.model.ValueSource
 
+/** A review card's purpose as shown: name and its color key (wire or UI key, both lowercase to a token). */
+data class ReviewPurpose(val name: String, val colorKey: String?)
+
 /** Flow wording (pure; the Presenter only counts). */
 object HomeFlowText {
     /** The header counter `n / 전체`. */
     fun position(position: Int, total: Int): ResText = ResText(R.string.flow_position, args = listOf(position, total))
 
-    /** Review summary: only this session's temporary passes (C7 saves no 확정·보류). */
-    fun passedSummary(passed: Int): ResText = ResText(R.string.flow_review_summary, passed)
+    /** Review summary (board `확정 n · 보류 n`): successful ITEM-08 decisions only. */
+    fun reviewSummary(confirmed: Int, deferred: Int): ResText = ResText(R.string.flow_review_summary, args = listOf(confirmed, deferred))
 
-    /** Fill summary: only 건너뜀 (저장하고 다음 is C8). */
-    fun skippedSummary(skipped: Int): ResText = ResText(R.string.flow_fill_summary, skipped)
+    /** Fill summary (board `저장 n · 건너뜀 n`), plus `· 다시 분석 n` when some cards went back to analysis. */
+    fun fillSummary(saved: Int, skipped: Int, reanalyzed: Int): ResText =
+        if (reanalyzed > 0) ResText(R.string.flow_fill_summary_reanalyzed, args = listOf(saved, skipped, reanalyzed))
+        else ResText(R.string.flow_fill_summary, args = listOf(saved, skipped))
+
+    /** The review card's category: the card draft (`변경`) over the item's. */
+    fun reviewCategory(card: HomeFlowCard): String? = when (val c = card.draft.category) {
+        is Change.Set -> c.value.name
+        else -> card.item.category.name
+    }
+
+    fun reviewCategoryId(card: HomeFlowCard): String? = when (val c = card.draft.category) {
+        is Change.Set -> c.value.id
+        else -> card.item.category.id
+    }
+
+    /** The review card's purpose: the draft over the item's; a draft Clear (`목적 연결 해제`) is 목적 미지정 (null). */
+    fun reviewPurpose(card: HomeFlowCard): ReviewPurpose? = when (val p = card.draft.purpose) {
+        is Change.Set -> p.value.name?.let { ReviewPurpose(it, p.value.colorKey) }
+        Change.Clear -> null
+        Change.Keep -> card.item.purpose.takeIf { it.id != null }?.name?.let { ReviewPurpose(it, card.item.purpose.colorKey) }
+    }
+
+    fun reviewPurposeId(card: HomeFlowCard): String? = when (val p = card.draft.purpose) {
+        is Change.Set -> p.value.id
+        Change.Clear -> null
+        Change.Keep -> card.item.purpose.id
+    }
+
+    /** The card's AI line: a field the card draft changed (`변경`) is the user's now, so it leaves the line. */
+    @StringRes
+    fun aiLine(card: HomeFlowCard): Int? = aiLine(
+        category = if (card.draft.category is Change.Set) ValueSource.USER else card.item.category.source,
+        purpose = if (card.draft.purpose == Change.Keep) card.item.purpose.source else ValueSource.USER,
+    )
+
+    /** No card left while decisions are still on their way: "saving the last decisions", not the first load. */
+    fun savingLastDecisions(state: HomeFlowState): Boolean =
+        state.phase == HomeFlowPhase.LOADING && state.current == null && state.passed > 0
+
+    /** The brief line of a flow notice ([review]: 분류·목적 확인, else 정보 보완). */
+    fun notice(kind: FlowNotice, error: ClientError?, review: Boolean): ResText = when (kind) {
+        FlowNotice.SAVE_FAILED -> when {
+            review -> ResText(R.string.flow_notice_returned)
+            error?.kind == ErrorKind.NETWORK || error?.kind == ErrorKind.TIMEOUT -> ResText(R.string.edit_notice_save_offline)
+            else -> ResText(R.string.edit_notice_save_failed)
+        }
+        FlowNotice.CHANGED_ELSEWHERE -> ResText(if (review) R.string.flow_notice_changed else R.string.edit_notice_changed_elsewhere)
+        FlowNotice.PHOTO_FAILED -> ResText(R.string.edit_notice_photo_failed)
+        FlowNotice.REANALYZE_LIMITED -> error?.retryAfterSeconds?.takeIf { it > 0 }
+            ?.let { ResText(R.string.edit_notice_reanalyze_limited, it) }
+            ?: ResText(R.string.edit_notice_reanalyze_limited_soon)
+        FlowNotice.REANALYZE_FAILED -> ResText(R.string.flow_notice_reanalyze_failed)
+    }
+
+    /** `다시 분석하기` only when the server allows REANALYZE on this card. */
+    fun canReanalyze(card: HomeFlowCard?): Boolean = card != null && ItemAction.REANALYZE in card.item.allowedActions
 
     /** The review card's last line, from who set the category and purpose (Ruling 7, same as iOS); null: no AI line. */
     @StringRes
@@ -102,7 +169,10 @@ internal fun FlowHeader(title: String, position: ResText?) {
     )
 }
 
-/** 보드 하단 버튼(높이 56 pill): 보조는 카드색 500, 주는 반전색 700. 아이콘은 글자 앞(보류) 또는 뒤(확정). */
+/**
+ * 보드 하단 버튼(높이 56 pill): 보조는 카드색 500, 주는 반전색 700. 아이콘은 글자 앞(보류) 또는 뒤(확정).
+ * [loading]: 결과를 기다리는 동안(C8 `저장하고 다음`·`다시 분석하기`) 글자 앞에 작은 진행 표시를 두고 누를 수 없다(흐리지 않는다).
+ */
 @Composable
 internal fun FlowButton(
     text: String,
@@ -114,21 +184,26 @@ internal fun FlowButton(
     enabled: Boolean = true,
     height: Dp = 56.dp,
     horizontalPadding: Dp = WishlistTokens.Space.s16,
+    loading: Boolean = false,
 ) {
     val c = LocalWLColors.current
     val fg = if (primary) c.onInverse else c.text
     Row(
         modifier
             .heightIn(min = height)
-            .unavailable(!enabled)
+            .unavailable(!enabled && !loading)
             .clip(RoundedCornerShape(WishlistTokens.Radius.pill))
             .background(if (primary) c.text else c.card)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled && !loading, role = Role.Button, onClick = onClick)
             .padding(horizontal = horizontalPadding),
         horizontalArrangement = Arrangement.spacedBy(WishlistTokens.Space.s8, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        leadingIcon?.let { WLIcon(it, color = fg) }
+        if (loading) {
+            androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp), color = fg, strokeWidth = 2.dp)
+        } else {
+            leadingIcon?.let { WLIcon(it, color = fg) }
+        }
         WLText(text, WLType.button.copy(fontSize = 16.sp, fontWeight = if (primary) FontWeight.Bold else FontWeight.Medium), color = fg, maxLines = 1)
         trailingIcon?.let { WLIcon(it, color = fg) }
     }

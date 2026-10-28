@@ -91,7 +91,7 @@ internal fun EditTextFields(
             style = DetailStyles.name,
             editable = enabled,
         )
-        if (DraftField.NAME in errors) FieldErrorLine(stringResource(EditText.fieldError(DraftField.NAME)), Modifier.padding(top = 6.dp))
+        if (DraftField.NAME in errors) FieldErrorLine(stringResource(EditText.fieldError(DraftField.NAME, draft.name)), Modifier.padding(top = 6.dp))
     }
 }
 
@@ -117,6 +117,6 @@ internal fun EditInfoCard(
 }
 
 @Composable
-internal fun EditErrors(errors: Set<DraftField>, fields: List<DraftField>) {
-    fields.filter { it in errors }.forEach { FieldErrorLine(stringResource(EditText.fieldError(it)), Modifier.padding(horizontal = WishlistTokens.Space.s16)) }
+internal fun EditErrors(errors: Set<DraftField>, fields: List<DraftField>, name: String? = null) {
+    fields.filter { it in errors }.forEach { FieldErrorLine(stringResource(EditText.fieldError(it, name)), Modifier.padding(horizontal = WishlistTokens.Space.s16)) }
 }

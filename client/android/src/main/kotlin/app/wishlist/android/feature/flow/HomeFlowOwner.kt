@@ -1,5 +1,11 @@
 package app.wishlist.android.feature.flow
 
+import android.content.ContentResolver
+import android.net.Uri
+import androidx.lifecycle.viewModelScope
+import app.wishlist.android.feature.edit.PhotoPick
+import app.wishlist.android.feature.edit.PhotoPicks
+import kotlinx.coroutines.flow.StateFlow
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStoreOwner
@@ -16,6 +22,16 @@ import app.wishlist.shared.presentation.HomeFlowPresenter
 internal class HomeFlowOwner(val presenter: HomeFlowPresenter) : ViewModel() {
     private var started = false
 
+    /** C8 정보 보완: the picked photo's preview and its JPEG re-encode, handed to `pickFillPhoto` (outlives a rotation). */
+    private val photos = PhotoPicks(viewModelScope) { presenter.pickFillPhoto(it) }
+    val photoPick: StateFlow<PhotoPick> get() = photos.state
+
+    fun pickPhoto(resolver: ContentResolver, uri: Uri) = photos.pick(resolver, uri)
+
+    fun forgetPhoto() = photos.forget()
+
+    fun consumeUnreadable() = photos.consumeUnreadable()
+
     /** Starts the flow on the screen's first composition only (not again after rotation or a covered route). */
     fun startOnce(group: HomeActionGroup, startAnchor: String?) {
         if (started) return
@@ -24,6 +40,7 @@ internal class HomeFlowOwner(val presenter: HomeFlowPresenter) : ViewModel() {
     }
 
     override fun onCleared() {
+        photos.forget()
         presenter.close()
     }
 

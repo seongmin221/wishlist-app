@@ -1,5 +1,33 @@
 package app.wishlist.android.feature.flow
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import app.wishlist.android.designsystem.DISABLED_ALPHA
+import app.wishlist.android.feature.edit.EditText
+import app.wishlist.android.feature.edit.FieldErrorLine
+import app.wishlist.android.feature.edit.PhotoPick
+import app.wishlist.android.feature.edit.PhotoSlotShow
+import app.wishlist.android.feature.edit.PhotoUploadShow
+import app.wishlist.android.feature.edit.PickerSheets
+import app.wishlist.android.feature.edit.PreviewImage
+import app.wishlist.android.feature.edit.limitDraftText
+import app.wishlist.android.feature.edit.photoSlotShow
+import app.wishlist.android.feature.edit.photoUploadShow
+import app.wishlist.android.feature.edit.rememberDraftText
+import app.wishlist.shared.domain.DraftField
+import app.wishlist.shared.domain.ItemDraft
+import app.wishlist.shared.domain.PhotoDraft
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
@@ -60,7 +88,6 @@ import app.wishlist.android.feature.home.HomeRowText
 import app.wishlist.android.feature.web.WebViewRoute
 import app.wishlist.android.navigation.LocalWLNavigator
 import app.wishlist.shared.domain.DisplayFormat
-import app.wishlist.shared.model.RequiredAction
 import app.wishlist.shared.model.WishlistItem
 import app.wishlist.shared.presentation.HomeFlowPhase
 import app.wishlist.shared.presentation.HomeFlowPresenter
@@ -78,13 +105,21 @@ private sealed interface FillPage {
 }
 
 /**
- * 정보 보완(FHomeFillFlow, C7 사용자 답변 2): `건너뛰기`만 동작한다(`pass()` + 내용 밀기). `저장하고 다음`·`다시 분석하기`·
- * 사진·이름·카테고리 입력은 보드 배치 그대로 비활성(흐림·"사용할 수 없음")이고 버튼 위에 저장은 다음 단계라는 안내가 있다.
- * 머리(닫기·`n / 전체`)와 아래 버튼은 움직이지 않는다. 위치는 전환 시작 때 새 값이고, 전환 중(320)에는 버튼을 받지 않는다.
- * `원본`은 앱 안 웹뷰(C4)다.
+ * 정보 보완(FHomeFillFlow). 사진·제품명·카테고리를 바로 입력하고(`pickFillPhoto`·`setFillName`·`setFillCategory`, 카테고리는
+ * C5 시트), `저장하고 다음`은 `saveFill()`이다: 결과를 기다리는 동안 버튼에 진행 표시, 입력은 잠기고, 성공하면 다음 상품이
+ * 오른쪽에서 들어온다(motion.md §5). 입력 오류는 칸 아래에 남고 카드는 그대로다. `다시 분석하기`는 서버가 REANALYZE를
+ * 허용할 때만 보인다. `건너뛰기`는 `skip()`이다. 머리(닫기·`n / 전체`)와 아래 버튼은 움직이지 않는다.
+ * [reseedKey]: a CHANGED_ELSEWHERE notice moved the draft onto the latest item, so the name field takes it.
  */
 @Composable
-internal fun FillFlowScreen(title: String, state: HomeFlowState, presenter: HomeFlowPresenter) {
+internal fun FillFlowScreen(
+    title: String,
+    state: HomeFlowState,
+    presenter: HomeFlowPresenter,
+    owner: HomeFlowOwner,
+    sheets: PickerSheets,
+    reseedKey: Int,
+) {
     val done = state.phase == HomeFlowPhase.DONE
     val current = state.current
     FlowHeader(title, position = if (!done && current != null) HomeFlowText.position(state.position, state.total) else null)
@@ -95,15 +130,34 @@ internal fun FillFlowScreen(title: String, state: HomeFlowState, presenter: Home
     }
     var locked by remember { mutableStateOf(false) }
     var skips by remember { mutableIntStateOf(0) }
-    // Unlocks 320 ms after the skip, restarted when the slide actually begins (the page changed); a pass the
+    // Unlocks 320 ms after the skip, restarted when the slide actually begins (the page changed); a skip the
     // Presenter ignored (no page change) still unlocks after 320 ms.
     LaunchedEffect(page, skips) {
         if (!locked) return@LaunchedEffect
         delay(FILL_SLIDE_MILLIS.toLong())
         locked = false
     }
+    val busy = state.saving || state.reanalyzing
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+    val hideKeyboard = {
+        keyboard?.hide()
+        focus.clearFocus(force = true)
+    }
+
+    // Photo: Photo Picker (images) → re-encode off the main thread → pickFillPhoto. The preview goes with its card
+    // or once the draft no longer shows a pick (revert, saved) — never while it is still encoding.
+    val context = LocalContext.current
+    val pick by owner.photoPick.collectAsState()
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) owner.pickPhoto(context.contentResolver, uri)
+    }
+    val pickImage = { launcher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+    val previews = remember { PreviewFollow() }
+    LaunchedEffect(current?.item?.id, state.fill?.photo) {
+        if (previews.shouldForget(current?.item?.id, state.fill?.photo)) owner.forgetPhoto()
+    }
+
     Column(Modifier.fillMaxSize()) {
         AnimatedContent(
             targetState = page,
@@ -116,47 +170,113 @@ internal fun FillFlowScreen(title: String, state: HomeFlowState, presenter: Home
             label = "fill",
         ) { shown ->
             when (shown) {
-                is FillPage.Item -> FillContent(shown.item)
-                FillPage.Summary -> FlowSummary(stringResource(R.string.flow_fill_done), HomeFlowText.skippedSummary(state.passed), presenter::restart, appear = false)
+                // The card sliding out keeps showing its own item; only the current card carries the draft.
+                is FillPage.Item -> {
+                    val live = shown.item.id == state.current?.item?.id
+                    FillContent(
+                        item = shown.item,
+                        draft = state.fill.takeIf { live },
+                        errors = if (live) state.fieldErrors else emptySet(),
+                        enabled = live && !busy,
+                        reanalyzing = live && state.reanalyzing,
+                        canReanalyze = live && HomeFlowText.canReanalyze(state.current),
+                        pick = if (live) pick else PhotoPick(),
+                        reseedKey = reseedKey,
+                        onPickPhoto = pickImage,
+                        onRetryPhoto = presenter::retryFillPhoto,
+                        onRevertPhoto = presenter::revertFillPhoto,
+                        onName = presenter::setFillName,
+                        onCategory = { sheets.openCategory(state.fill?.category?.id) },
+                        onReanalyze = {
+                            hideKeyboard()
+                            presenter.reanalyze()
+                        },
+                    )
+                }
+                FillPage.Summary -> FlowSummary(
+                    stringResource(R.string.flow_fill_done),
+                    HomeFlowText.fillSummary(state.saved, state.skipped, state.reanalyzed),
+                    presenter::restart, appear = false,
+                )
                 FillPage.Empty -> Box(Modifier.fillMaxSize())
             }
         }
         if (!done) {
-            Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = flowBottomPadding())) {
-                FlowHints(stringResource(R.string.flow_fill_not_saved))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    FlowButton(
-                        stringResource(R.string.flow_fill_skip), primary = false,
-                        onClick = {
-                            if (!locked && state.phase == HomeFlowPhase.ACTIVE) {
-                                locked = true
-                                skips++
-                                keyboard?.hide()
-                                focus.clearFocus(force = true)
-                                presenter.pass()
-                            }
-                        },
-                        modifier = Modifier.weight(1f), enabled = current != null,
-                    )
-                    FlowButton(stringResource(R.string.flow_fill_save_next), primary = true, onClick = {}, modifier = Modifier.weight(2f), enabled = false)
-                }
+            Row(
+                Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = flowBottomPadding()),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                FlowButton(
+                    stringResource(R.string.flow_fill_skip), primary = false,
+                    onClick = {
+                        if (!locked && state.phase == HomeFlowPhase.ACTIVE) {
+                            locked = true
+                            skips++
+                            hideKeyboard()
+                            presenter.skip()
+                        }
+                    },
+                    modifier = Modifier.weight(1f), enabled = current != null && !busy,
+                )
+                FlowButton(
+                    stringResource(R.string.flow_fill_save_next), primary = true,
+                    onClick = {
+                        if (!locked && state.phase == HomeFlowPhase.ACTIVE) {
+                            hideKeyboard()
+                            presenter.saveFill()
+                        }
+                    },
+                    modifier = Modifier.weight(2f), enabled = current != null && !state.reanalyzing, loading = state.saving,
+                )
             }
         }
     }
 }
 
-/** 한 상품의 보완 내용(보드 순서). 새 상품은 맨 위부터 보인다(내용마다 새 스크롤 상태). */
+/** Main-thread memory of the last card and photo draft seen, for dropping the platform preview at the right time. */
+private class PreviewFollow {
+    private var cardId: String? = null
+    private var photo: PhotoDraft? = null
+
+    /** True when the card changed, or the draft stopped showing a pick (not while the platform still encodes). */
+    fun shouldForget(nowId: String?, nowPhoto: PhotoDraft?): Boolean {
+        val forget = nowId != cardId || (photo is PhotoDraft.Picked && nowPhoto !is PhotoDraft.Picked)
+        cardId = nowId
+        photo = nowPhoto
+        return forget
+    }
+}
+
+/**
+ * 한 상품의 보완 내용(보드 순서). 새 상품은 맨 위부터 보인다(내용마다 새 스크롤 상태). [draft]가 없으면(날아가는 카드)
+ * 상품 값만 보인다. 입력은 [enabled]일 때만 받는다(저장·다시 분석 중에는 잠긴다).
+ */
 @Composable
-private fun FillContent(item: WishlistItem) {
+private fun FillContent(
+    item: WishlistItem,
+    draft: ItemDraft?,
+    errors: Set<DraftField>,
+    enabled: Boolean,
+    reanalyzing: Boolean,
+    canReanalyze: Boolean,
+    pick: PhotoPick,
+    reseedKey: Int,
+    onPickPhoto: () -> Unit,
+    onRetryPhoto: () -> Unit,
+    onRevertPhoto: () -> Unit,
+    onName: (String) -> Unit,
+    onCategory: () -> Unit,
+    onReanalyze: () -> Unit,
+) {
     val c = LocalWLColors.current
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         ReasonCard(item)
-        if (item.requiredAction == RequiredAction.INFORMATION_COMPLETION) {
-            FlowButton(stringResource(R.string.flow_fill_reanalyze), primary = false, onClick = {}, modifier = Modifier.fillMaxWidth(),
-                leadingIcon = WLLineIcon.Reload, enabled = false, height = 52.dp)
+        if (canReanalyze) {
+            FlowButton(stringResource(R.string.flow_fill_reanalyze), primary = false, onClick = onReanalyze, modifier = Modifier.fillMaxWidth(),
+                leadingIcon = WLLineIcon.Reload, enabled = enabled, loading = reanalyzing, height = 52.dp)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.weight(1f).height(1.dp).background(c.line))
                 WLText(stringResource(R.string.flow_fill_or_manual), FieldLabel, color = c.textSecondary)
@@ -164,39 +284,130 @@ private fun FillContent(item: WishlistItem) {
             }
         }
         FillField(stringResource(R.string.flow_fill_image_label)) {
-            val url = item.product.imageUrl
-            if (url == null) {
-                Column(
-                    Modifier.fillMaxWidth().height(120.dp).unavailable().dashedBorder(c.underline, WishlistTokens.Radius.m.value),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
-                ) {
-                    WLIcon(WLLineIcon.Image, size = 24.dp, color = c.textSecondary)
-                    WLText(stringResource(R.string.flow_fill_image_add), WLType.body, color = c.textSecondary)
-                }
-            } else {
-                ProductPhoto(url, Modifier.size(120.dp).unavailable().clip(RoundedCornerShape(WishlistTokens.Radius.m)))
-            }
+            FillPhoto(item, draft?.photo, pick, enabled, onPickPhoto, onRetryPhoto, onRevertPhoto)
+            if (DraftField.PHOTO in errors) FieldErrorLine(stringResource(EditText.fieldError(DraftField.PHOTO)))
         }
         FillField(stringResource(R.string.flow_fill_name_label)) {
-            val name = item.product.name?.takeIf { it.isNotBlank() }
-            FieldBox {
-                WLText(name ?: stringResource(R.string.flow_fill_name_placeholder), WLType.body.copy(fontSize = 16.sp),
-                    color = if (name != null) c.text else c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (draft != null) {
+                var name by rememberDraftText(draft.name, item.id, reseedKey)
+                NameField(name, enabled) { name = limitDraftText(it); onName(name) }
+            } else {
+                val name = item.product.name?.takeIf { it.isNotBlank() }
+                FieldBox(enabled = false) {
+                    WLText(name ?: stringResource(R.string.flow_fill_name_placeholder), FieldValue,
+                        color = if (name != null) c.text else c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
+            if (DraftField.NAME in errors) FieldErrorLine(stringResource(EditText.fieldError(DraftField.NAME, draft?.name)))
         }
         FillField(stringResource(R.string.flow_fill_category_label)) {
-            val category = item.category.name
-            FieldBox(endPadding = 14.dp) {
-                WLText(category ?: stringResource(R.string.flow_fill_category_choose), WLType.body.copy(fontSize = 16.sp), Modifier.weight(1f),
+            val category = (if (draft != null) draft.category?.name else item.category.name)?.takeIf { it.isNotBlank() }
+            FieldBox(endPadding = 14.dp, enabled = enabled, onClick = onCategory) {
+                WLText(category ?: stringResource(R.string.flow_fill_category_choose), FieldValue, Modifier.weight(1f),
                     color = if (category != null) c.text else c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 WLIcon(WLLineIcon.ChevronRight, size = 18.dp)
             }
+            if (DraftField.CATEGORY in errors) FieldErrorLine(stringResource(EditText.fieldError(DraftField.CATEGORY)))
         }
     }
 }
 
 private val FieldLabel = WLType.body.copy(fontSize = 13.sp)
+private val FieldValue = WLType.body.copy(fontSize = 16.sp)
+
+/**
+ * 대표 이미지 칸: 고른 사진은 기기 미리보기 120 + 오른쪽 상태(올리는 중 · 실패 `되돌리기`/`다시 시도` · `사진 변경`), 상품 사진은
+ * 120 정사각(누르면 다시 고르기), 없으면 점선 120 `사진 보관함에서 추가`.
+ */
+@Composable
+private fun FillPhoto(
+    item: WishlistItem,
+    photo: PhotoDraft?,
+    pick: PhotoPick,
+    enabled: Boolean,
+    onPick: () -> Unit,
+    onRetry: () -> Unit,
+    onRevert: () -> Unit,
+) {
+    val c = LocalWLColors.current
+    val shape = RoundedCornerShape(WishlistTokens.Radius.m)
+    val url = item.product.imageUrl
+    when {
+        photoSlotShow(photo, pick.encoding, pick.preview != null) == PhotoSlotShow.Preview -> Row(
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(120.dp).clip(shape).background(c.card)) { PreviewImage(pick.preview, Modifier.fillMaxSize()) }
+            Column(Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                when (photoUploadShow(photo, pick.encoding)) {
+                    PhotoUploadShow.Uploading -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(16.dp), color = c.text, strokeWidth = 2.dp)
+                        WLText(stringResource(R.string.edit_photo_uploading), WLType.body, color = c.textSecondary)
+                    }
+                    PhotoUploadShow.Failed -> {
+                        WLText(stringResource(R.string.edit_photo_failed), WLType.bodyStrong)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FlowButton(stringResource(R.string.edit_photo_revert), primary = false, onClick = onRevert, enabled = enabled, height = 40.dp, horizontalPadding = 14.dp)
+                            FlowButton(stringResource(R.string.edit_photo_retry), primary = true, onClick = onRetry, enabled = enabled, height = 40.dp, horizontalPadding = 14.dp)
+                        }
+                    }
+                    PhotoUploadShow.None -> FlowButton(stringResource(R.string.flow_fill_photo_change), primary = false, onClick = onPick,
+                        enabled = enabled, height = 40.dp, horizontalPadding = 14.dp)
+                }
+            }
+        }
+        url != null -> ProductPhoto(
+            url,
+            Modifier.size(120.dp).clip(shape).unavailable(!enabled).clickable(enabled = enabled, role = Role.Button, onClickLabel = stringResource(R.string.flow_fill_photo_change), onClick = onPick),
+            cacheKey = item.product.imageKey,
+        )
+        else -> Column(
+            Modifier
+                .fillMaxWidth()
+                .height(120.dp)
+                .unavailable(!enabled)
+                .clip(shape)
+                .dashedBorder(c.underline, WishlistTokens.Radius.m.value)
+                .clickable(enabled = enabled, role = Role.Button, onClick = onPick),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+        ) {
+            WLIcon(WLLineIcon.Image, size = 24.dp, color = c.textSecondary)
+            WLText(stringResource(R.string.flow_fill_image_add), WLType.body, color = c.textSecondary)
+        }
+    }
+}
+
+/** 제품명 입력(높이 56, 모서리 20, 카드색, 왼쪽 18, 16): 한 줄, 최대 200, 안내 "예: 소니 WH-1000XM6". */
+@Composable
+private fun NameField(value: String, enabled: Boolean, onValueChange: (String) -> Unit) {
+    val c = LocalWLColors.current
+    val label = stringResource(R.string.flow_fill_name_label)
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        enabled = enabled,
+        singleLine = true,
+        textStyle = FieldValue.copy(color = c.text),
+        cursorBrush = SolidColor(c.text),
+        modifier = Modifier.fillMaxWidth().semantics { contentDescription = label },
+        decorationBox = { inner ->
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .alpha(if (enabled) 1f else DISABLED_ALPHA)
+                    .clip(RoundedCornerShape(WishlistTokens.Radius.m))
+                    .background(c.card)
+                    .padding(horizontal = 18.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (value.isEmpty()) WLText(stringResource(R.string.flow_fill_name_placeholder), FieldValue, color = c.textSecondary, maxLines = 1)
+                inner()
+            }
+        },
+    )
+}
 
 /** 보완 이유 카드: 실패 상태색 44 타일(연필) · 이유 15/700 · host 12/500 · `원본`(앱 안 웹뷰, http/https가 아니면 흐림). */
 @Composable
@@ -245,16 +456,22 @@ private fun FillField(label: String, content: @Composable ColumnScope.() -> Unit
     }
 }
 
-/** 입력칸 자리(높이 56, 모서리 20, 카드색, 왼쪽 18). C8 전까지 입력하지 않는 비활성 칸이다. */
+/** 입력칸(높이 56, 모서리 20, 카드색, 왼쪽 18). [onClick]이 있으면 누를 수 있고, [enabled]가 아니면 흐리다. */
 @Composable
-private fun FieldBox(endPadding: androidx.compose.ui.unit.Dp = 18.dp, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+private fun FieldBox(
+    endPadding: androidx.compose.ui.unit.Dp = 18.dp,
+    enabled: Boolean = true,
+    onClick: (() -> Unit)? = null,
+    content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
+) {
     Row(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .unavailable()
+            .unavailable(!enabled)
             .clip(RoundedCornerShape(WishlistTokens.Radius.m))
             .background(LocalWLColors.current.card)
+            .then(if (onClick != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick) else Modifier)
             .padding(start = 18.dp, end = endPadding),
         verticalAlignment = Alignment.CenterVertically,
         content = content,

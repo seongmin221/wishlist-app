@@ -1,5 +1,15 @@
 package app.wishlist.android.feature.flow
 
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import app.wishlist.android.designsystem.LocalWLColors
+import app.wishlist.android.designsystem.WLText
+import app.wishlist.android.designsystem.WLType
+import app.wishlist.android.feature.edit.PickerSheets
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,24 +39,27 @@ import app.wishlist.shared.presentation.HomeFlowState
 private val StackMaxHeight = 574.dp
 
 /**
- * 분류·목적 확인(FHomeReviewFlow, C7 사용자 답변 1): 확정·보류는 버튼·밀기 모두 카드 던지기 모션을 그대로 하고
- * `pass()`(이번 세션의 임시 넘김)만 부른다. 서버에는 아무것도 저장하지 않는다. 끝 요약은 `넘김 n`만 보인다.
- * 버튼 위 안내에 보드 문구와 "확정·보류 저장은 다음 단계에서 연결돼요"를 함께 둔다.
+ * 분류·목적 확인(FHomeReviewFlow). 확정·보류는 버튼·밀기 모두 카드 던지기 모션(motion.md §4)을 그대로 하고, 던지기
+ * 시작에 `confirm()`(오른쪽)·`defer()`(왼쪽)를 부른다(C8 spec 사용자 답변 2: 낙관 처리, 실패한 카드는 큐 맨 앞으로 돌아오고
+ * 짧은 안내가 뜬다). 카드의 `변경`은 카테고리 시트·목적 시트로 카드 초안만 바꾼다(답변 1, 확정·보류 때 함께 보낸다).
+ * 마지막 카드를 던진 뒤 결정이 아직 저장 중이면 "마지막 결정을 저장하고 있어요"를 보이고, 끝 요약은 `확정 n · 보류 n`이다.
  */
 @Composable
-internal fun ReviewFlowScreen(title: String, state: HomeFlowState, presenter: HomeFlowPresenter) {
-    val motion = rememberReviewStackMotion(presenter::pass)
+internal fun ReviewFlowScreen(title: String, state: HomeFlowState, presenter: HomeFlowPresenter, sheets: PickerSheets) {
+    val motion = rememberReviewStackMotion { if (it == ThrowDecision.Right) presenter.confirm() else presenter.defer() }
     val current = state.current
     ResetDragOnSwap(current, motion)
     val done = state.phase == HomeFlowPhase.DONE
+    val savingLast = HomeFlowText.savingLastDecisions(state)
     FlowHeader(title, position = if (!done && current != null) HomeFlowText.position(state.position, state.total) else null)
     Box(Modifier.fillMaxSize()) {
         if (done) {
-            FlowSummary(stringResource(R.string.flow_review_done), HomeFlowText.passedSummary(state.passed), presenter::restart, appear = true)
+            FlowSummary(stringResource(R.string.flow_review_done), HomeFlowText.reviewSummary(state.confirmed, state.deferred), presenter::restart, appear = true)
         }
         Column(Modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = flowBottomPadding())) {
             // Bottom 20: the back cards reach 6 below the stack and turn up to 3°; they stay clear of the hint lines.
             Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 20.dp)) {
+                if (savingLast && motion.leaving == null) SavingLastDecisions(Modifier.align(Alignment.Center))
                 // After the last card the summary takes the place; a card still flying out is drawn over it.
                 if (!done || motion.leaving != null) {
                     ReviewCardStack(
@@ -54,11 +67,13 @@ internal fun ReviewFlowScreen(title: String, state: HomeFlowState, presenter: Ho
                         upcoming = if (done) 0 else state.upcoming.size,
                         motion = motion,
                         modifier = Modifier.fillMaxWidth().heightIn(max = StackMaxHeight).fillMaxHeight().align(Alignment.TopCenter),
+                        onChangeCategory = { sheets.openCategory(HomeFlowText.reviewCategoryId(it)) },
+                        onChangePurpose = { sheets.openPurpose(HomeFlowText.reviewPurposeId(it)) },
                     )
                 }
             }
             if (!done) {
-                FlowHints(stringResource(R.string.flow_review_hint), stringResource(R.string.flow_review_not_saved))
+                FlowHints(stringResource(R.string.flow_review_hint))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     FlowButton(
                         stringResource(R.string.flow_review_hold), primary = false,
@@ -73,6 +88,21 @@ internal fun ReviewFlowScreen(title: String, state: HomeFlowState, presenter: Ho
                 }
             }
         }
+    }
+}
+
+/** 마지막 카드를 던진 뒤 결정이 저장되는 동안(LOADING, 카드 없음, 넘긴 수 > 0): 진행 표시 + 14 보조색 한 줄. */
+@Composable
+private fun SavingLastDecisions(modifier: Modifier) {
+    val c = LocalWLColors.current
+    val text = stringResource(R.string.flow_saving_last)
+    Column(
+        modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        CircularProgressIndicator(Modifier.size(28.dp), color = c.textSecondary, strokeWidth = 2.5.dp)
+        WLText(text, WLType.body, color = c.textSecondary, textAlign = TextAlign.Center)
     }
 }
 

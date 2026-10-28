@@ -26,12 +26,15 @@ import kotlinx.coroutines.launch
  * adb shell am broadcast -a app.wishlist.android.DEBUG --es op failItem --es api MEDIA_01 --es kind SERVER
  * adb shell am broadcast -a app.wishlist.android.DEBUG --es op reanalyzable --es group INFORMATION_COMPLETION --ei index 0
  * adb shell am broadcast -a app.wishlist.android.DEBUG --es op holdPhoto --el ms 8000
+ * adb shell am broadcast -a app.wishlist.android.DEBUG --es op delayReview --el ms 15000
  * adb shell am broadcast -a app.wishlist.android.DEBUG --es op openItem --es group INFORMATION_COMPLETION --ei index 0
  * ```
  * - `editItem`: the first item of category `category` whose name contains `match` is renamed as another
  *   device would (version + 1), so the open edit's save meets WISHLIST_ITEM_VERSION_CONFLICT.
  * - `failItem`: the next Fake ITEM-04~08 or MEDIA-01/02 call fails with that kind/code (`DebugControls.failNextItemMutation`).
  * - `holdPhoto`: the next picked photo waits `ms` before it is handed over (the uploading state).
+ * - `delayReview`: the next Fake ITEM-08 decision waits `ms` (`DebugControls.delayNextReviewDecision`): the flow's
+ *   "saving the last decisions" state after the last throw.
  * - `reanalyzable`: the `index`-th item of HOME-02 `group` becomes FAILED_RETRYABLE (`DebugControls.makeReanalyzable`),
  *   so the fill view offers `다시 분석`.
  * - `openItem`: pushes the detail of the `index`-th item of HOME-02 `group` (the 정보 보완 items have no other
@@ -99,6 +102,11 @@ internal object DebugBroadcasts {
                     }
                     Log.i(TAG, "reanalyzable ${item.id}: ${controls.makeReanalyzable(item.id)}")
                 }
+            }
+            "delayReview" -> {
+                val ms = intent.getLongExtra("ms", 15_000)
+                controls.delayNextReviewDecision(ms)
+                Log.i(TAG, "next ITEM-08 waits ${ms}ms")
             }
             "holdPhoto" -> {
                 EditPhotoDebug.holdNextMs = intent.getLongExtra("ms", 8_000)

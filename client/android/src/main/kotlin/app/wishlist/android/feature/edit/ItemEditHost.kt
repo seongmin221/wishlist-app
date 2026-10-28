@@ -17,20 +17,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.wishlist.android.R
-import app.wishlist.android.WishlistApplication
 import app.wishlist.android.designsystem.WLIcon
 import app.wishlist.android.designsystem.WLLineIcon
 import app.wishlist.android.designsystem.overlay.LocalOverlayHostState
 import app.wishlist.android.designsystem.overlay.WLMenuAnchor
 import app.wishlist.android.designsystem.overlay.WLMenuItem
-import app.wishlist.android.feature.category.CategoryFormSlot
-import app.wishlist.android.feature.category.CategoryPresenterOwner
-import app.wishlist.android.feature.category.PickerPage
-import app.wishlist.android.feature.category.rememberDiscardSpec
-import app.wishlist.android.feature.category.showCategoryPicker
 import app.wishlist.android.feature.detail.ItemDetailPresenterOwner
 import app.wishlist.android.feature.home.resolve
-import app.wishlist.android.navigation.LocalWLEntryViewModelStoreOwner
 import app.wishlist.shared.domain.ItemDraftRules
 import app.wishlist.shared.domain.PhotoDraft
 import app.wishlist.shared.presentation.DetailNoticeKind
@@ -64,36 +57,11 @@ internal class ItemEditHost(
 internal fun rememberItemEditHost(owner: ItemDetailPresenterOwner, state: ItemDetailState): ItemEditHost {
     val presenter = owner.presenter
     val overlay = LocalOverlayHostState.current
-    val storeOwner = LocalWLEntryViewModelStoreOwner.current
     val context = LocalContext.current
-    val runtime = (context.applicationContext as WishlistApplication).runtime
     val pick by owner.photoPick.collectAsState()
 
-    // Category sheet (C5 FProductCategoryPicker/Create).
-    val categoryPicker = remember(storeOwner) { CategoryPresenterOwner.of(storeOwner, "detail.categoryPicker") { runtime.categoryPickerPresenter() } }.presenter
-    val categoryForms = remember(storeOwner) { CategoryFormSlot.of(storeOwner, "detail.categoryForm") { runtime.categoryFormPresenter() } }
-    val categoryPage = remember { PickerPage() }
-    val toChips = rememberDiscardSpec { categoryPage.creating = false }
-    val closeCategory = rememberDiscardSpec { overlay.dismissAll() }
-    val categoryState by categoryPicker.state.collectAsState()
-    LaunchedEffect(categoryState.result) {
-        val result = categoryState.result ?: return@LaunchedEffect
-        presenter.setCategory(result.id, result.name)
-        categoryPicker.consumeResult()
-    }
-
-    // Purpose sheet (FProductPurposeSheet, C6 create form inside).
-    val purposePicker = remember(storeOwner) { CategoryPresenterOwner.of(storeOwner, "detail.purposePicker") { runtime.purposePickerPresenter() } }.presenter
-    val purposeForms = remember(storeOwner) { CategoryFormSlot.of(storeOwner, "detail.purposeForm") { runtime.purposeFormPresenter() } }
-    val purposePage = remember { PurposeSheetPage() }
-    val toList = rememberDiscardSpec { purposePage.creating = false }
-    val closePurpose = rememberDiscardSpec { overlay.dismissAll() }
-    val purposeState by purposePicker.state.collectAsState()
-    LaunchedEffect(purposeState.result) {
-        val result = purposeState.result ?: return@LaunchedEffect
-        presenter.setPurpose(result.purpose)
-        purposePicker.consumeResult()
-    }
+    // Category sheet (C5) and purpose sheet (FProductPurposeSheet); keys kept from phase A.
+    val sheets = rememberPickerSheets("detail", onCategory = presenter::setCategory, onPurpose = presenter::setPurpose)
 
     // Photo: Android Photo Picker (images only) → re-encode off the main thread → pickPhoto.
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -168,12 +136,8 @@ internal fun rememberItemEditHost(owner: ItemDetailPresenterOwner, state: ItemDe
         editKey = editKey,
         reseedKey = reseedKey,
         notice = noticeText?.let { noticeSeq to it },
-        openCategory = {
-            overlay.showCategoryPicker(categoryPicker, categoryForms, latestState.draft?.category?.id, categoryPage, toChips, closeCategory)
-        },
-        openPurpose = {
-            overlay.showPurposeSheet(purposePicker, purposeForms, latestState.draft?.purpose?.id, purposePage, toList, closePurpose)
-        },
+        openCategory = { sheets.openCategory(latestState.draft?.category?.id) },
+        openPurpose = { sheets.openPurpose(latestState.draft?.purpose?.id) },
         changePhoto = {
             val item = latestState.item
             val bounds = photoAnchor.boundsInWindow()

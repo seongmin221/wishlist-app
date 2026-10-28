@@ -77,6 +77,13 @@ class EditTextTest {
         assertEquals(R.string.edit_error_category, EditText.fieldError(DraftField.CATEGORY))
     }
 
+    @Test fun anEmptyNameAsksForOneInsteadOfQuotingTheLimit() {
+        assertEquals(R.string.edit_error_name_empty, EditText.fieldError(DraftField.NAME, name = " "))
+        assertEquals(R.string.edit_error_name, EditText.fieldError(DraftField.NAME, name = "줄\n바꿈"))
+        assertEquals(R.string.edit_error_category, EditText.fieldError(DraftField.CATEGORY, name = ""))
+        assertEquals("제품명을 입력해 주세요", ko.format("edit_error_name_empty"))
+    }
+
     @Test fun deleteHelpFollowsTheImpact() {
         val purpose = PurposeImpact("p", "출퇴근 헤드폰", candidateCount = 5, remainingCount = 4)
         assertEquals(DeleteHelp.Remaining(4), EditText.deleteHelp(DeletionImpact(purpose), processing = false))

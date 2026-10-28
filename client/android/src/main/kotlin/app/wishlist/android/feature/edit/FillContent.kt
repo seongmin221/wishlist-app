@@ -116,7 +116,7 @@ internal fun FillContent(item: WishlistItem, noticeRes: Int, state: ItemDetailSt
                     }
                     EditRow(stringResource(R.string.detail_purpose), enabled, host.openPurpose) { PurposeValue(draft.purpose) }
                 }
-                EditErrors(state.fieldErrors, listOf(DraftField.NAME, DraftField.CATEGORY, DraftField.PURPOSE, DraftField.PHOTO))
+                EditErrors(state.fieldErrors, listOf(DraftField.NAME, DraftField.CATEGORY, DraftField.PURPOSE, DraftField.PHOTO), draft.name)
             }
         }
         SavedLine(item, now)

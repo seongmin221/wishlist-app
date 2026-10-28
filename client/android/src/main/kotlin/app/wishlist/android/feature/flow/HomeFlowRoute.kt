@@ -1,5 +1,14 @@
 package app.wishlist.android.feature.flow
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import app.wishlist.android.feature.detail.DetailNoticeLine
+import app.wishlist.android.feature.detail.rememberBriefNotice
+import app.wishlist.android.feature.edit.rememberPickerSheets
+import app.wishlist.android.feature.home.resolve
+import app.wishlist.shared.presentation.FlowNotice
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -78,17 +87,49 @@ internal fun HomeFlowScreen(route: HomeFlowRoute) {
         if (resumes++ > 0 && runtime.ready.value) presenter.foreground()
         onPauseOrDispose { }
     }
+    // Category sheet (C5) and purpose sheet (C8): review `변경` edits the card draft, 정보 보완 the fill draft.
+    val review = route.group == HomeActionGroup.CLASSIFICATION_REVIEW
+    val sheets = rememberPickerSheets(
+        "flow",
+        onCategory = { id, name -> if (review) presenter.changeCategory(id, name) else presenter.setFillCategory(id, name) },
+        onPurpose = presenter::changePurpose,
+    )
+    // Notices share the detail's brief line; consumed once shown. A CHANGED_ELSEWHERE re-seeds the fill name field.
+    var noticeSeq by remember(owner) { mutableIntStateOf(0) }
+    var noticeText by remember(owner) { mutableStateOf("") }
+    var reseedKey by remember(owner) { mutableIntStateOf(0) }
+    val noticeKind = state.notice
+    val resolved = noticeKind?.let { HomeFlowText.notice(it, state.noticeError, review).resolve() }
+    LaunchedEffect(noticeKind, state.noticeError) {
+        if (noticeKind == null || resolved == null) return@LaunchedEffect
+        if (noticeKind == FlowNotice.CHANGED_ELSEWHERE) reseedKey++
+        noticeText = resolved
+        noticeSeq++
+        presenter.consumeNotice()
+    }
+    val pick by owner.photoPick.collectAsState()
+    val unreadable = stringResource(R.string.edit_notice_photo_unreadable)
+    LaunchedEffect(pick.unreadable) {
+        if (pick.unreadable == 0) return@LaunchedEffect
+        noticeText = unreadable
+        noticeSeq++
+        owner.consumeUnreadable()
+    }
+    val notice = rememberBriefNotice(noticeSeq.takeIf { it > 0 }, noticeText)
     val c = LocalWLColors.current
-    Column(Modifier.fillMaxSize().background(c.background)) {
-        val title = stringResource(if (route.group == HomeActionGroup.CLASSIFICATION_REVIEW) R.string.home_group_review_title else R.string.home_group_fill_title)
-        val error = state.error
-        when {
-            state.phase == HomeFlowPhase.ERROR && error != null -> {
-                FlowHeader(title, position = null)
-                DetailStatusBlock(stringResource(DetailText.errorText(error)), stringResource(R.string.detail_retry), presenter::retry)
+    Box(Modifier.fillMaxSize().background(c.background)) {
+        Column(Modifier.fillMaxSize()) {
+            val title = stringResource(if (review) R.string.home_group_review_title else R.string.home_group_fill_title)
+            val error = state.error
+            when {
+                state.phase == HomeFlowPhase.ERROR && error != null -> {
+                    FlowHeader(title, position = null)
+                    DetailStatusBlock(stringResource(DetailText.errorText(error)), stringResource(R.string.detail_retry), presenter::retry)
+                }
+                review -> ReviewFlowScreen(title, state, presenter, sheets)
+                else -> FillFlowScreen(title, state, presenter, owner, sheets, reseedKey)
             }
-            route.group == HomeActionGroup.CLASSIFICATION_REVIEW -> ReviewFlowScreen(title, state, presenter)
-            else -> FillFlowScreen(title, state, presenter)
         }
+        DetailNoticeLine(notice, Modifier.align(Alignment.TopCenter))
     }
 }
