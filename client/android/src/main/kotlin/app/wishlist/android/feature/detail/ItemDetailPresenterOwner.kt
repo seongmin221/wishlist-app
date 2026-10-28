@@ -30,6 +30,8 @@ class ItemDetailPresenterOwner(val presenter: ItemDetailPresenter) : ViewModel()
 
     internal fun pickPhoto(resolver: ContentResolver, uri: Uri) = photos.pick(resolver, uri)
 
+    fun consumeUnreadable() = photos.consumeUnreadable()
+
     /** The preview is dropped when the draft no longer shows a pick (revert, remove, cancel, save). */
     fun forgetPhoto() = photos.forget()
 

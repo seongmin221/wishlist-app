@@ -145,6 +145,7 @@ internal fun rememberItemEditHost(owner: ItemDetailPresenterOwner, state: ItemDe
         if (pick.unreadable == 0) return@LaunchedEffect
         noticeText = unreadable
         noticeSeq++
+        owner.consumeUnreadable()
     }
 
     // A new draft (null → draft) is a new edit session.

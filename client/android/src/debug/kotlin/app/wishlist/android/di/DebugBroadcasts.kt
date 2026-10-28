@@ -23,15 +23,17 @@ import kotlinx.coroutines.launch
  * ```
  * adb shell am broadcast -a app.wishlist.android.DEBUG --es op editItem --es category C026 --es match WH-1000XM6 --es name '다른 기기 이름'
  * adb shell am broadcast -a app.wishlist.android.DEBUG --es op failItem --es api ITEM_04 --es kind SERVER [--es code X]
- * adb shell am broadcast -a app.wishlist.android.DEBUG --es op failPhoto
+ * adb shell am broadcast -a app.wishlist.android.DEBUG --es op failItem --es api MEDIA_01 --es kind SERVER
+ * adb shell am broadcast -a app.wishlist.android.DEBUG --es op reanalyzable --es group INFORMATION_COMPLETION --ei index 0
  * adb shell am broadcast -a app.wishlist.android.DEBUG --es op holdPhoto --el ms 8000
  * adb shell am broadcast -a app.wishlist.android.DEBUG --es op openItem --es group INFORMATION_COMPLETION --ei index 0
  * ```
  * - `editItem`: the first item of category `category` whose name contains `match` is renamed as another
  *   device would (version + 1), so the open edit's save meets WISHLIST_ITEM_VERSION_CONFLICT.
- * - `failItem`: the next Fake ITEM-04~08 call fails with that kind/code (`DebugControls.failNextItemMutation`).
- * - `failPhoto` / `holdPhoto`: the next picked photo is cut short (KMP rejects it → the failed photo state) /
- *   waits `ms` before it is handed over (the uploading state). DebugControls has no MEDIA-01 failure hook.
+ * - `failItem`: the next Fake ITEM-04~08 or MEDIA-01/02 call fails with that kind/code (`DebugControls.failNextItemMutation`).
+ * - `holdPhoto`: the next picked photo waits `ms` before it is handed over (the uploading state).
+ * - `reanalyzable`: the `index`-th item of HOME-02 `group` becomes FAILED_RETRYABLE (`DebugControls.makeReanalyzable`),
+ *   so the fill view offers `다시 분석`.
  * - `openItem`: pushes the detail of the `index`-th item of HOME-02 `group` (the 정보 보완 items have no other
  *   detail entry before the C8 flow screens).
  */
@@ -86,9 +88,17 @@ internal object DebugBroadcasts {
                 controls.failNextItemMutation(api, kind, intent.getStringExtra("code"))
                 Log.i(TAG, "next $api fails with $kind")
             }
-            "failPhoto" -> {
-                EditPhotoDebug.failNextPhoto = true
-                Log.i(TAG, "next picked photo is cut short")
+            "reanalyzable" -> {
+                val group = app.wishlist.shared.model.HomeActionGroup.valueOf(intent.getStringExtra("group") ?: "INFORMATION_COMPLETION")
+                val index = intent.getIntExtra("index", 0)
+                scope.launch {
+                    val item = (runtime.homeRepository().group(group) as? ClientResult.Success)?.value?.items?.getOrNull(index)
+                    if (item == null) {
+                        Log.w(TAG, "reanalyzable: no item $index in $group")
+                        return@launch
+                    }
+                    Log.i(TAG, "reanalyzable ${item.id}: ${controls.makeReanalyzable(item.id)}")
+                }
             }
             "holdPhoto" -> {
                 EditPhotoDebug.holdNextMs = intent.getLongExtra("ms", 8_000)

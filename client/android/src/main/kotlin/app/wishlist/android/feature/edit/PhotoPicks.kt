@@ -41,32 +41,28 @@ internal class PhotoPicks(private val scope: CoroutineScope, private val deliver
             }
             EditPhotoDebug.takeHold().takeIf { it > 0 }?.let { kotlinx.coroutines.delay(it) }
             mutable.value = mutable.value.copy(encoding = false)
-            deliver(PhotoBytes(EditPhotoDebug.take(bytes)))
+            deliver(PhotoBytes(bytes))
         }
+    }
+
+    /** The unreadable notice was shown: it does not come back when the screen composes again. */
+    fun consumeUnreadable() {
+        mutable.value = mutable.value.copy(unreadable = 0)
     }
 
     fun forget() {
         job?.cancel(); job = null
         mutable.value = PhotoPick(unreadable = mutable.value.unreadable)
     }
+
 }
 
 /**
- * DEBUG device-check hooks (set only from `src/debug`): the next encoded photo is cut short, so KMP's
- * JPEG check fails it and the photo slot shows its failed state (`다시 시도` · `되돌리기`). DebugControls
- * has no MEDIA-01 failure hook for the app; see the C8 task 5a report.
+ * DEBUG device-check hook (set only from `src/debug`): the next pick waits [holdNextMs] before it is handed over,
+ * so the uploading state can be seen on a device. Upload failures use `DebugControls.failNextItemMutation(MEDIA_01)`.
  */
 object EditPhotoDebug {
-    @Volatile var failNextPhoto = false
-
-    /** The next pick waits this long before it is handed over (the uploading state on a device). */
     @Volatile var holdNextMs = 0L
 
     internal fun takeHold(): Long = holdNextMs.also { holdNextMs = 0L }
-
-    internal fun take(bytes: ByteArray): ByteArray {
-        if (!failNextPhoto) return bytes
-        failNextPhoto = false
-        return bytes.copyOf(minOf(bytes.size, 64))
-    }
 }
