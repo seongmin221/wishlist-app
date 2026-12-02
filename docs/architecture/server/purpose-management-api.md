@@ -61,7 +61,7 @@ description 생략과 null은 같은 null로 정규화한다.
 - `createdAt`, `updatedAt`, `allowedActions`
 
 **allowedActions**
-- `EDIT, DELETE, ADD_CANDIDATES`이고, candidateCount ≥ 1일 때만 `ARCHIVE`가 붙는다.
+- `EDIT, DELETE, ADD_CANDIDATES`이고, candidateCount가 1~500일 때만 `ARCHIVE`가 붙는다.
 - 이는 상태가 허용하는 행동이다(B1 상품의 REANALYZE와 같다). DELETE·ADD_CANDIDATES는 B8, ARCHIVE는 B10(ARC-01/02)에서 연결했다. ARCHIVE는 후보 1~500개일 때만 허용한다.
 
 **candidateCount**는 같은 owner·ACTIVE·현재 purpose 일치 상품 전부를 센다. 분석·검토·보완 상태는 따지지 않는다. B4 ITEM-02의 `purposeId` filter도 같은 집합을 반환해야 한다.
