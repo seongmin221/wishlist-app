@@ -31,7 +31,7 @@
 ### Task 3: B8c 목적만 삭제(PUR-05·PUR-06)
 
 - RED: `PurposeDeletionTest` 5·HTTP·경합 테스트를 먼저 추가했다. 공통 서비스의 목적 분기가 `TODO("B8c")`이고 route가 없어서 6개가 `NotImplementedError`·404로 실패했다. `impact pages with tied createdAt…`는 Task 2의 공통 영향 조회가 이미 kind를 받으므로 첫 실행에서 통과했다(새 symbol 없음).
-- GREEN(실제 PostgreSQL): B8 전체 `app.candidates.*` 27·`app.http.Candidate*` 13·`DatabaseMigrationTest` 13 통과.
+- GREEN(실제 PostgreSQL): B8 전체 `app.candidates.*` 24·`app.http.Candidate*` 13·`DatabaseMigrationTest` 13 통과.
   - 삭제: 영향 상품(이름 없음·PROCESSING 포함) 4개가 `purpose_id=null`·`purpose_source=USER`·version +1. category·누락 사유·review·분석 상태·override 보존, ARCHIVED 상품 불변, job 보존. 목적 DELETED·version +1·membershipVersion은 제거 상품별 +1(4), 활동 시각·종류 불변, PUR-03 404·PUR-01 목록 제외. 빈 목적 삭제 가능, ARCHIVED 목적 404. 삭제 목적으로의 PUR-08 이동 404, B7 PATCH 재연결 `PURPOSE_NOT_AVAILABLE`.
   - token: page 밖 PUR-08 추가·B7 목적 해제·목적 메타데이터 수정이 각각 이전 token을 409로 만들고, 다음 cursor도 409. 같은 created_at 페이지 경계·limit 변경·끝 cursor는 category와 같다.
   - replay: 같은 token·version 재전송은 204·상품/목적/receipt 불변. 다른 token·version·owner 404. HTTP에서 실제 DELETE → PUR-03 404 → 같은 DELETE 204(빈 body), 상품 상세는 `purpose.id=null`·`source=USER`.
