@@ -72,11 +72,14 @@ enum EditText {
         return actions
     }
 
-    /// The brief notice line for a Presenter notice (`retryAfterSeconds` for 429).
-    static func notice(_ kind: DetailNoticeKind, error: ClientError?) -> DetailLine {
+    /// The brief notice line for a Presenter notice (`retryAfterSeconds` for 429), as Android `EditText.notice`.
+    /// A SAVE_FAILED that ended editing (`editing` false, STATE conflict) is "지금은 편집할 수 없어요"; one whose
+    /// draft is still open (the 409 re-read failed) is a plain save failure. An ACTION_FAILED before the user
+    /// pressed 삭제 (`deleteConfirmed` false) is the deletion-impact read (ITEM-03) failing.
+    static func notice(_ kind: DetailNoticeKind, error: ClientError?, editing: Bool = false, deleteConfirmed: Bool = true) -> DetailLine {
         switch kind {
         case .saveFailed:
-            if error?.code == "WISHLIST_ITEM_STATE_CONFLICT" { return DetailLine("edit.notice.not.editable") }
+            if !editing, error?.code == "WISHLIST_ITEM_STATE_CONFLICT" { return DetailLine("edit.notice.not.editable") }
             if error?.kind == .network || error?.kind == .timeout { return DetailLine("edit.notice.save.offline") }
             return DetailLine("edit.notice.save.failed")
         case .changedElsewhere: return DetailLine("edit.notice.changed.elsewhere")
@@ -87,7 +90,7 @@ enum EditText {
             }
             return DetailLine("edit.notice.reanalyze.limited")
         case .reanalyzeFailed: return DetailLine("edit.notice.reanalyze.failed")
-        case .actionFailed: return DetailLine("edit.notice.delete.failed")
+        case .actionFailed: return DetailLine(deleteConfirmed ? "edit.notice.delete.failed" : "edit.notice.delete.impact.failed")
         }
     }
 

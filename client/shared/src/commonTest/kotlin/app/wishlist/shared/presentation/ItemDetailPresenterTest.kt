@@ -986,8 +986,10 @@ class ItemDetailEditingTest {
         val reading = h.get.gets.hold()
         h.presenter.requestDelete(); advanceUntilIdle()
         assertEquals(DeleteConfirmState(DeletePhase.LOADING_IMPACT, null), h.state.delete)
+        val loads = h.loaded
         reading.complete(ClientResult.Success(item.copy(deletionImpact = impact))); advanceUntilIdle()
         assertEquals(DeleteConfirmState(DeletePhase.CONFIRM, impact), h.state.delete)
+        assertEquals(loads + 1, h.loaded) // the impact read refreshed the cache: the view is republished
 
         val deleting = h.mutations.deletes.hold()
         h.presenter.confirmDelete(); advanceUntilIdle()

@@ -117,7 +117,10 @@ struct DeleteConfirmCard: View {
                     owner.presenter.dismissDelete()
                     overlay?.dismiss()
                 }
-                Button { owner.presenter.confirmDelete() } label: {
+                Button {
+                    owner.deleteConfirmed = true
+                    owner.presenter.confirmDelete()
+                } label: {
                     ZStack {
                         if deleting {
                             ProgressView().tint(WishlistTokens.Danger.onSurface)

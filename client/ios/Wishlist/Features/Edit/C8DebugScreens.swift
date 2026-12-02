@@ -175,6 +175,7 @@ enum C8DebugScreens {
             if screen == "delete-failed" { runtime.debugControls()?.failNextItemMutation(api: .item05, kind: .network, code: nil) }
             presenter.requestDelete()
             try? await Task.sleep(for: .milliseconds(1500))
+            owner.deleteConfirmed = true // what the 삭제 button sets
             presenter.confirmDelete()
         case "photo-picker":
             await edit()

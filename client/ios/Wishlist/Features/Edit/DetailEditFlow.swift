@@ -33,7 +33,8 @@ struct DetailEditHost: ViewModifier {
             }
             .onChange(of: state.notice, initial: true) { _, kind in
                 guard let kind else { return }
-                show(EditText.notice(kind, error: owner.state.noticeError))
+                show(EditText.notice(kind, error: owner.state.noticeError, editing: owner.state.draft != nil,
+                                     deleteConfirmed: owner.deleteConfirmed))
                 owner.presenter.consumeNotice()
             }
             .onChange(of: state.discardPrompt && state.draft != nil, initial: true) { _, ask in
@@ -68,6 +69,7 @@ struct DetailEditHost: ViewModifier {
 
     private func openDelete() {
         guard deleteDialog == nil, let overlay else { return }
+        owner.deleteConfirmed = false
         let spec = productDeleteDialog(owner: owner)
         if overlay.showDialog(spec) { deleteDialog = spec } else { owner.presenter.dismissDelete() }
     }

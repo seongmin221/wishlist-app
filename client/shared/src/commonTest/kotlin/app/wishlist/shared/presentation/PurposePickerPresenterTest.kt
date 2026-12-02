@@ -46,6 +46,13 @@ class PurposePickerPresenterTest {
         assertNull(h.state.selectedId)
     }
 
+    /** A purpose that moved between PUR-01 pages (activity order changed mid-read) is listed once. */
+    @Test fun aPurposeReadTwiceIsListedOnce() = scenario { h ->
+        h.repo.options.answer(ok(listOf(trip, gift, trip)))
+        h.picker.open(null); advanceUntilIdle()
+        assertEquals(listOf(trip, gift), h.state.options)
+    }
+
     @Test fun aFailedReadCanBeRetried() = scenario { h ->
         h.repo.options.answer(fail(ErrorKind.NETWORK))
         h.picker.open(null); advanceUntilIdle()

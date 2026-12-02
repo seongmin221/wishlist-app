@@ -33,6 +33,9 @@ final class ItemDetailPresenterOwner {
     var photoBusy: Bool { pick.busy }
     /// C8: the photo picker is up (any edit view may ask for it; `DetailEditHost` presents it).
     var photoPickerShown = false
+    /// C8: the user pressed 삭제 in the open confirmation (`DetailEditHost` resets it when one opens): an
+    /// ACTION_FAILED before that is the deletion-impact read failing (Android `DeleteConfirmed`).
+    @ObservationIgnored var deleteConfirmed = false
     /// A state other than Initial was seen (the first load started), so a later Initial means the account moved on.
     @ObservationIgnored private(set) var seenWork = false
 

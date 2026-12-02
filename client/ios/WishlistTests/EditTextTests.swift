@@ -59,6 +59,11 @@ final class EditTextTests: XCTestCase {
         XCTAssertEqual(EditText.notice(.reanalyzeLimited, error: nil).key, "edit.notice.reanalyze.limited")
         XCTAssertEqual(EditText.notice(.reanalyzeFailed, error: nil).resolve(ko), "다시 분석을 시작하지 못했어요")
         XCTAssertEqual(EditText.notice(.actionFailed, error: nil).key, "edit.notice.delete.failed")
+        // Android parity: a STATE 409 whose re-read failed keeps the draft, so it is a plain save failure.
+        XCTAssertEqual(EditText.notice(.saveFailed, error: conflict, editing: true).key, "edit.notice.save.failed")
+        // The impact read (ITEM-03) failing before 삭제 was pressed is not a failed delete.
+        XCTAssertEqual(EditText.notice(.actionFailed, error: offline, deleteConfirmed: false).resolve(ko), "삭제 정보를 불러오지 못했어요")
+        XCTAssertEqual(EditText.notice(.actionFailed, error: offline, deleteConfirmed: true).resolve(ko), "지우지 못했어요")
     }
 
     func testFieldErrorTellsMissingFromInvalid() {

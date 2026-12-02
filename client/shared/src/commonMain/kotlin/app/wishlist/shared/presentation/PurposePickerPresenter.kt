@@ -118,10 +118,8 @@ class PurposePickerPresenter internal constructor(
         }
     }
 
-    private fun merged(options: List<PurposeOption>): List<PurposeOption> {
-        val ids = created.mapTo(hashSetOf()) { it.id }
-        return created + options.filter { it.id !in ids }
-    }
+    /** Purposes made in the sheet first, then the read; one row per id (a purpose that moved between PUR-01 pages comes once). */
+    private fun merged(options: List<PurposeOption>): List<PurposeOption> = (created + options).distinctBy { it.id }
 
     private fun PurposeOption.ref() = PurposeRef(id, name, colorKey, iconKey)
 }

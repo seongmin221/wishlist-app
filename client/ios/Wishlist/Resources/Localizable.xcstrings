@@ -4927,6 +4927,23 @@
         }
       }
     },
+    "edit.notice.delete.impact.failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "삭제 정보를 불러오지 못했어요"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't load what deleting changes"
+          }
+        }
+      }
+    },
     "edit.error.name.required": {
       "extractionState": "manual",
       "localizations": {

@@ -312,6 +312,8 @@ class ItemDetailPresenter internal constructor(
                                 loading = if (now.draft == null) false else now.loading,
                                 delete = DeleteConfirmState(DeletePhase.CONFIRM, fresh.deletionImpact),
                             )
+                            // ITEM-03 refreshed the cache like any load: the submission view follows it.
+                            onLoaded()
                         }
                         (latest as ClientResult.Failure).error.kind == ErrorKind.NOT_FOUND -> {
                             markDeleted()
