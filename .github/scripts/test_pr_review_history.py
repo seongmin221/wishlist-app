@@ -103,6 +103,32 @@ class CliTest(unittest.TestCase):
         self.assertEqual(len(data["summaries"]), 1)
         self.assertEqual(len(data["threads"]), 1)
 
+    def test_main_creates_nested_output_dir(self):
+        graphql = {"data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": []}}}}}
+
+        def fake(args):
+            return json.dumps(graphql if "graphql" in args else [[]])
+
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "a", "b", "h.json")
+            code, _ = self.run_main(fake, out)
+            self.assertEqual(code, 0)
+            self.assertEqual(os.listdir(os.path.dirname(out)), ["h.json"])
+
+    def test_main_write_failure_returns_1(self):
+        graphql = {"data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": []}}}}}
+
+        def fake(args):
+            return json.dumps(graphql if "graphql" in args else [[]])
+
+        with tempfile.TemporaryDirectory() as d:
+            blocker = os.path.join(d, "file")
+            with open(blocker, "w") as f:
+                f.write("x")
+            code, err = self.run_main(fake, os.path.join(blocker, "h.json"))
+            self.assertEqual(code, 1)
+            self.assertIn("pr_review_history:", err)
+
     def test_main_error_writes_nothing(self):
         def fake(args):
             raise RuntimeError("boom")
