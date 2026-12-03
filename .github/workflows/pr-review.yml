@@ -107,6 +107,12 @@ jobs:
           # 리뷰 중 Grep·Read가 저장소 사본을 함께 보지 않게 지운다.
           rm -rf .pr-review/tools
 
+      # Verify가 이번 실행 전에 달린 같은 head의 요약(새 commit 없이 /review를 다시 단 경우)을
+      # 이번 게시로 착각하지 않도록 리뷰 시작 시각을 남긴다. GitHub의 created_at과 같은 UTC Z 형식이다.
+      - name: Record review start time
+        run: |
+          echo "REVIEW_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
+
       - name: Review with Claude
         # step timeout을 job timeout보다 짧게 두어 시간 초과가 step 실패(failure())로 잡히게 한다.
         timeout-minutes: 55
@@ -125,21 +131,29 @@ jobs:
             --model opus
             --permission-mode dontAsk
             --allowedTools "Skill,Agent,Task,Read,Grep,Glob,Bash(gh pr view:*),Bash(gh pr comment:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),mcp__github_inline_comment__create_inline_comment"
-            --disallowedTools "Edit,Write,NotebookEdit,WebFetch,WebSearch,Bash(gh api:*),Read(./.git/**)"
+            --disallowedTools "Edit,Write,NotebookEdit,WebFetch,WebSearch,Bash(gh api:*),Bash(gh pr view --comments:*),Bash(git diff --no-index:*),Read(./.git/**),Read(//proc/**)"
 
-      # 스킬이 요약을 게시하지 못하고 끝나면 action step은 성공하므로, 이 head SHA의 요약 코멘트를 확인한다.
-      # 없으면 실패로 끝내 아래 실패 코멘트가 남게 한다.
+      # 스킬이 요약을 게시하지 못하고 끝나면 action step은 성공하므로, 이번 실행이 시작된 뒤 달린
+      # 이 head SHA의 요약 코멘트를 확인한다. 없으면 실패로 끝내 아래 실패 코멘트가 남게 한다.
+      # 리뷰 중 PR이 닫혔으면 스킬은 게시하지 않고 멈추므로 실패로 보지 않는다.
       - name: Verify summary posted
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ needs.guard.outputs.pr_number }}
           HEAD_SHA: ${{ needs.guard.outputs.head_sha }}
         run: |
+          state="$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json state --jq .state)"
+          if [ "$state" != "OPEN" ]; then
+            echo "::notice::PR #$PR_NUMBER 이(가) 리뷰 중 닫혔다(state=$state). 요약 확인을 건너뛴다."
+            exit 0
+          fi
+          # 비어 있으면 jq 비교가 모든 코멘트를 통과시키므로 먼저 확인한다.
+          : "${REVIEW_STARTED_AT:?리뷰 시작 시각이 기록되지 않았다}"
           marker="<!-- pr-review:summary sha=$HEAD_SHA -->"
           first_lines="$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" \
-            --jq '.[] | select(.user.login == "github-actions[bot]") | .body | split("\n")[0] | rtrimstr("\r")')"
+            --jq '.[] | select(.user.login == "github-actions[bot]" and .created_at >= env.REVIEW_STARTED_AT) | .body | split("\n")[0] | rtrimstr("\r")')"
           if ! grep -Fxq -- "$marker" <<<"$first_lines"; then
-            echo "::error::head $HEAD_SHA 에 대한 리뷰 요약 코멘트가 없다."
+            echo "::error::$REVIEW_STARTED_AT 이후 head $HEAD_SHA 에 대한 리뷰 요약 코멘트가 없다."
             exit 1
           fi
 
