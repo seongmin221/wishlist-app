@@ -6,4 +6,5 @@
 | --- | --- | --- | --- |
 | ADR-001 | 프로젝트 문서와 구현 이력 기록 | 확정 | [문서](./ADR-001-documentation-recording.md) |
 | ADR-004 | client, server, AI 자산을 분리한 monorepo | 확정 | [문서](./ADR-004-repository-structure.md) |
+| ADR-031 | develop 대상 PR 자동 리뷰 | 확정 | [문서](./ADR-031-auto-pr-review.md) |
 | 문서 구조 설계 | 제품 기획 문서 구조 | 확정 | [문서](product-documentation-structure.md) |
