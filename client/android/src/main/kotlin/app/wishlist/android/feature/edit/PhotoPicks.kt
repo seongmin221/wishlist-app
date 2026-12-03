@@ -52,6 +52,7 @@ internal class PhotoPicks(
     private var tokenBefore: Long? = null
     private var previewBefore: Uri? = null
     private var sawBusy = false
+    private val previews = PickedPreviews<Uri>()
 
     /** A picked image: [encode] (blocking, run on [encodeContext]) gives the JPEG or null when unreadable. */
     fun pick(preview: Uri?, beforeToken: Long?, encode: suspend () -> ByteArray?) {
@@ -96,9 +97,18 @@ internal class PhotoPicks(
      */
     fun observeDraft(token: Long?, saving: Boolean, reanalyzing: Boolean) {
         val now = mutable.value
-        if (!now.waiting || now.encoding) return
+        if (!now.waiting) {
+            // No pick on its way: the preview follows the pick the draft holds (되돌리기 to an earlier pick, 다시 시도).
+            val shown = previews.follow(token, now.preview)
+            if (shown != now.preview) mutable.value = now.copy(preview = shown)
+            return
+        }
+        if (now.encoding) return
         when {
-            token != null && token != tokenBefore -> mutable.value = now.copy(waiting = false)
+            token != null && token != tokenBefore -> {
+                mutable.value = now.copy(waiting = false)
+                previews.follow(token, now.preview)
+            }
             reanalyzing -> drop()
             saving -> sawBusy = true
             sawBusy -> drop()
@@ -118,6 +128,7 @@ internal class PhotoPicks(
     fun forget() {
         job?.cancel(); job = null
         previewBefore = null
+        previews.clear()
         mutable.value = PhotoPick(unreadable = mutable.value.unreadable, dropped = mutable.value.dropped)
     }
 
@@ -125,6 +136,34 @@ internal class PhotoPicks(
     private fun drop() {
         val now = mutable.value
         mutable.value = PhotoPick(preview = previewBefore, unreadable = now.unreadable, dropped = now.dropped + 1)
+    }
+}
+
+/**
+ * The preview of each pick the draft held in this edit, by pick token. KMP `DraftPhotoUploads` gives every pick and every
+ * 다시 시도 a new token; 되돌리기 puts back the earlier pick (its token goes back). So a token seen before shows its
+ * preview again, and a new token without a new pick (다시 시도: the same bytes) keeps the shown one. Main thread only.
+ */
+internal class PickedPreviews<P : Any> {
+    private val byToken = HashMap<Long, P>()
+    private var shownToken: Long? = null
+
+    /** The draft's pick token now (null: no pick) and the preview shown; returns the preview to show. */
+    fun follow(token: Long?, shown: P?): P? {
+        if (token == null) {
+            clear() // a pick from before a Keep or Remove never comes back: 되돌리기 returns to the photo before the latest pick
+            return shown
+        }
+        if (token == shownToken) return shown
+        shownToken = token
+        byToken[token]?.let { return it }
+        if (shown != null) byToken[token] = shown
+        return shown
+    }
+
+    fun clear() {
+        byToken.clear()
+        shownToken = null
     }
 }
 

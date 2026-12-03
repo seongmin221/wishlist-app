@@ -140,6 +140,18 @@ final class EditTextTests: XCTestCase {
         XCTAssertFalse(tracker.busy)
     }
 
+    // Code review: 되돌리기 after a failed second pick puts the first (READY) pick back; its preview must come back too.
+    func testPreviewFollowsARevertToAnEarlierPickAndARetryKeepsIt() {
+        var previews = PickedPreviews<String>()
+        XCTAssertEqual(previews.follow(token: 1, shown: "A"), "A") // pick A landed
+        XCTAssertEqual(previews.follow(token: 2, shown: "B"), "B") // pick B landed, then failed
+        XCTAssertEqual(previews.follow(token: 3, shown: "B"), "B") // 다시 시도: a new token for the same bytes
+        XCTAssertEqual(previews.follow(token: 1, shown: "B"), "A") // 되돌리기: the draft holds pick A again
+        XCTAssertEqual(previews.follow(token: 1, shown: "A"), "A")
+        XCTAssertNil(previews.follow(token: nil, shown: "A")) // Keep / Remove / edit ended: no preview
+        XCTAssertEqual(previews.follow(token: 1, shown: "C"), "C") // forgotten: not an older edit's preview
+    }
+
     func testPickEndsWithTheEditOrAnEncodeFailure() {
         var tracker = PhotoPickTracker()
         _ = tracker.begin(currentToken: nil)

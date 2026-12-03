@@ -133,8 +133,8 @@ internal fun DetailSharedPhoto(imageUrl: String?, itemLoaded: Boolean, sourceKey
                 DetailPhotoUnder.Nothing -> Unit
             }
             if (url != null) {
-                // Built once per address (letting go of the handoff must not reload); holds the key, not the bitmap.
-                val request = remember(url) {
+                // Built once per address and cache key (letting go of the handoff must not reload); holds the key, not the bitmap.
+                val request = remember(url, cacheKey) {
                     ImageRequest.Builder(context).data(url).withCacheKey(cacheKey).placeholderMemoryCacheKey(held?.memoryCacheKey).build()
                 }
                 AsyncImage(

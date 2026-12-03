@@ -259,3 +259,27 @@ struct PhotoPickTracker: Equatable {
         return .none
     }
 }
+
+/// The preview of each pick the draft held in this edit, by pick token. KMP `DraftPhotoUploads` gives every pick
+/// and every 다시 시도 a new token; 되돌리기 puts back the earlier pick (its token goes back). So a token seen before
+/// shows its preview again, and a new token without a new pick (다시 시도: the same bytes) keeps the shown one.
+/// Call only while no pick is pending (`PhotoPickTracker.busy` false). Same rules as Android `PickedPreviews`.
+struct PickedPreviews<Image> {
+    private var byToken: [Int64: Image] = [:]
+    private var shownToken: Int64?
+
+    /// The draft's pick token now (nil: no pick) and the preview shown; returns the preview to show (nil without a pick).
+    mutating func follow(token: Int64?, shown: Image?) -> Image? {
+        guard let token else {
+            // A pick from before a Keep or Remove never comes back: 되돌리기 returns to the photo before the latest pick.
+            byToken = [:]
+            shownToken = nil
+            return nil
+        }
+        guard token != shownToken else { return shown }
+        shownToken = token
+        if let earlier = byToken[token] { return earlier }
+        if let shown { byToken[token] = shown }
+        return shown
+    }
+}

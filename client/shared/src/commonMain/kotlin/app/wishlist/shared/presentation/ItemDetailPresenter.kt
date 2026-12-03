@@ -372,6 +372,9 @@ class ItemDetailPresenter internal constructor(
             mutableState.value = s.copy(reanalyzing = true, notice = null, noticeError = null)
             runCommand {
                 val result = call { mutations.reanalyze(item.id, key, snapshot) }
+                // A 409 means the shown item is stale (it moved on elsewhere): its latest state is read so 다시 분석
+                // is not offered again for it (the flow's card does the same).
+                val latest = (result as? ClientResult.Failure)?.takeIf { it.error.code in EDIT_CONFLICTS }?.let { call { repository.get(item.id) } }
                 commit(snapshot) {
                     val now = mutableState.value
                     when (result) {
@@ -385,6 +388,16 @@ class ItemDetailPresenter internal constructor(
                             when {
                                 error.kind == ErrorKind.NOT_FOUND -> {
                                     showGone(error)
+                                    onLoaded()
+                                }
+                                latest is ClientResult.Success -> {
+                                    invalidate() // a load in flight is older than this answer
+                                    mutableState.value = now.copy(item = latest.value, loading = false, error = null, reanalyzing = false,
+                                        notice = DetailNoticeKind.REANALYZE_FAILED, noticeError = error)
+                                    onLoaded()
+                                }
+                                latest is ClientResult.Failure && latest.error.kind == ErrorKind.NOT_FOUND -> {
+                                    showGone(latest.error)
                                     onLoaded()
                                 }
                                 error.kind == ErrorKind.RATE_LIMITED ->

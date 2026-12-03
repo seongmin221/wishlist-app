@@ -153,6 +153,20 @@ class PhotoPicksTest {
         assertEquals(0, picks.state.value.dropped)
     }
 
+    // Code review: 되돌리기 after a failed second pick puts the first (READY) pick back; its preview must come back too.
+    @Test fun thePreviewFollowsARevertToAnEarlierPickAndARetryKeepsIt() {
+        val previews = PickedPreviews<String>()
+        assertEquals("A", previews.follow(1L, "A")) // pick A landed
+        assertEquals("B", previews.follow(2L, "B")) // pick B landed, then failed
+        assertEquals("B", previews.follow(3L, "B")) // 다시 시도: a new token for the same bytes
+        assertEquals("A", previews.follow(1L, "B")) // 되돌리기: the draft holds pick A again
+        assertEquals("A", previews.follow(1L, "A"))
+        assertEquals(null, previews.follow(null, null)) // Keep / Remove: nothing to show
+        assertEquals("C", previews.follow(4L, "C"))
+        previews.clear()
+        assertEquals("D", previews.follow(1L, "D")) // forgotten: a token is not mapped to an older edit's preview
+    }
+
     @Test fun reanalysisWaitsWhileAPhotoIsOnItsWay() {
         fun picked(status: PhotoUploadStatus) = PhotoDraft.Picked(token = 1, status = status, mediaId = null, error = null)
         assertTrue(photoOnItsWay(null, waiting = true))

@@ -1045,6 +1045,31 @@ class ItemDetailEditingTest {
         assertEquals(listOf<Any?>("key-1", "key-1", "key-1", "key-2", "key-3"), h.mutations.sent.map { it.body })
     }
 
+    /** Code review: a 409 means the shown item is stale; the latest one is shown with the notice (like the flow's card). */
+    @Test fun aReanalyzeConflictShowsTheLatestItem() = scenario(start = incomplete.copy(analysis = app.wishlist.shared.model.ItemAnalysis(AnalysisStatus.FAILED_RETRYABLE),
+        allowedActions = setOf(ItemAction.EDIT, ItemAction.DELETE, ItemAction.MANUAL_COMPLETE, ItemAction.REANALYZE))) { h ->
+        val processing = h.state.item!!.copy(version = 2, analysis = app.wishlist.shared.model.ItemAnalysis(AnalysisStatus.PROCESSING),
+            requiredAction = RequiredAction.ANALYSIS_IN_PROGRESS, allowedActions = setOf(ItemAction.DELETE))
+        h.mutations.reanalyses.answer(conflict("WISHLIST_ITEM_STATE_CONFLICT", 2))
+        h.get.gets.answer(ClientResult.Success(processing))
+        h.presenter.reanalyze(); advanceUntilIdle()
+        assertEquals(processing, h.state.item)
+        assertFalse(h.state.reanalyzing)
+        assertEquals(DetailNoticeKind.REANALYZE_FAILED, h.state.notice)
+        assertEquals("WISHLIST_ITEM_STATE_CONFLICT", h.state.noticeError?.code)
+
+        // Another failure keeps the item and reads nothing.
+        val retryable = h.state.item!!.copy(allowedActions = setOf(ItemAction.REANALYZE))
+        h.get.gets.answer(ClientResult.Success(retryable))
+        h.presenter.load(itemId); advanceUntilIdle()
+        val reads = h.get.gets.calls.size
+        h.mutations.reanalyses.answer(ClientResult.Failure(ClientError(ErrorKind.SERVER)))
+        h.presenter.reanalyze(); advanceUntilIdle()
+        assertEquals(reads, h.get.gets.calls.size)
+        assertEquals(retryable, h.state.item)
+        assertEquals(DetailNoticeKind.REANALYZE_FAILED, h.state.notice)
+    }
+
     @Test fun reanalyzeIsIgnoredWhenNotAllowed() = scenario { h ->
         h.presenter.reanalyze(); advanceUntilIdle()
         assertTrue(h.mutations.sent.isEmpty())

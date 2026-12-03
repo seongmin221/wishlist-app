@@ -102,6 +102,8 @@ final class HomeFlowOwner: CategoryStateOwner<HomeFlowState> {
     /// Bumped when a pick was dropped (the Presenter was saving or sent the card to analysis); the screen says so.
     private(set) var photoDropNotices = 0
     @ObservationIgnored private var previewBeforePick: UIImage?
+    /// The previews of the picks the card's fill draft held: 되돌리기 to an earlier pick shows its photo again.
+    @ObservationIgnored private var previews = PickedPreviews<UIImage>()
     /// The card a pending pick belongs to: another card in front ends it.
     @ObservationIgnored private var pickCardID: String?
 
@@ -172,7 +174,10 @@ final class HomeFlowOwner: CategoryStateOwner<HomeFlowState> {
         case .none, .landed, .ended:
             break
         }
-        if !pick.busy, token == nil { pickedPreview = nil }
+        if !pick.busy {
+            let shown = previews.follow(token: token, shown: pickedPreview)
+            if shown !== pickedPreview { pickedPreview = shown }
+        }
     }
 
     func restart() { presenter.restart() }

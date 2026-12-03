@@ -27,6 +27,8 @@ final class ItemDetailPresenterOwner {
     var pick = PhotoPickTracker()
     /// The preview before the pending pick, put back if that pick never lands.
     @ObservationIgnored var previewBeforePick: UIImage?
+    /// The previews of the picks this edit's draft held: 되돌리기 to an earlier pick shows its photo again.
+    @ObservationIgnored private var previews = PickedPreviews<UIImage>()
     /// Bumped when a pick was dropped (a save ran or started without it); the screen says so.
     private(set) var photoDropNotices = 0
     /// C8: a local pick is still on its way to the draft.
@@ -153,8 +155,12 @@ final class ItemDetailPresenterOwner {
         case .none, .landed, .ended:
             break
         }
-        // The preview belongs to the pick the draft holds; a revert, a discard or a saved edit drops it.
-        if !pick.busy, token == nil { pickedPreview = nil }
+        // The preview belongs to the pick the draft holds: a revert shows the earlier pick's again (or none for the
+        // photo before any pick); a discard or a saved edit drops it.
+        if !pick.busy {
+            let shown = previews.follow(token: token, shown: pickedPreview)
+            if shown !== pickedPreview { pickedPreview = shown }
+        }
         if takeRefreshNotice(item: state.item, loading: state.loading, error: state.error) { refreshNotices += 1 }
     }
 }
