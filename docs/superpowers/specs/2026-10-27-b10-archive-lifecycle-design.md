@@ -16,7 +16,7 @@
 
 - `archives` — 기록 header. owner·purpose_id(FK)·title·목적 snapshot(이름·설명·color·icon)·purchased_item_id(FK, nullable)·candidate_count(1~500)·version·archived_at. `unique(purpose_id)`: 목적당 살아 있는 기록 하나. 목록 index `(owner_id, archived_at desc, id desc)`.
 - `archive_items` — 후보 snapshot. `(archive_id, position)` PK, `unique(archive_id,item_id)`, 원본 item·media FK(owner 포함), 카테고리 kind/ID/이름/상위. archive 삭제 시 cascade. media 참조 index.
-- `archive_receipts` — ARC-02/ARC-08 성공 receipt `(owner, operation, key)`와 결과 body. archive row가 사라져도 replay해야 하므로 archive FK가 없다(목적 FK는 있다).
+- `archive_receipts` — ARC-02/ARC-08 성공 receipt `(owner, operation, key)`와 결과 body. archive row가 사라져도 replay해야 하므로 archive FK가 없다(owner FK만 있고 목적 열·FK는 없다).
 - `archive_deletion_receipts` — ARC-09 `(owner, archive_id)`와 expected_version. B8 `structure_deletion_receipts`와 같은 replay 의미.
 
 기록 row를 복원·삭제 때 지우는 이유: 제품 규칙상 기록이 목록에서 사라지고, 삭제는 사용자가 내용을 없애려는 요청이다. tombstone 없이도 receipt로 replay가 가능하다. 목적·상품 row는 기존 receipt FK 때문에 hard delete하지 않는다([상태 저장](../../architecture/server/wishlist-state-persistence.md)).
