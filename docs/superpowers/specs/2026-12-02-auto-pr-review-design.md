@@ -99,7 +99,7 @@ guard는 **head SHA를 API로 한 번 확정**한다. checkout(`ref: <sha>`, `fe
 
 - 스킬과 저장소 규칙(`.claude/`, `CLAUDE.md`, `AGENTS.md`)은 PR 문맥에서 action이 **항상 base(develop) 것으로 복원**한다. 그래서 PR이 `.claude/skills/pr-review/`를 바꿔도 그 PR의 리뷰는 develop의 기준으로 돈다.
 - `workflow_dispatch`는 이 복원이 일어나지 않으므로, 워크플로우가 checkout 뒤 action이 PR 문맥에서 지우는 head 설정 경로(`.claude .mcp.json .claude.json CLAUDE.md CLAUDE.local.md AGENTS.md .gitmodules .ripgreprc .husky`)를 같은 목록으로 지우고, `git checkout origin/develop -- .claude CLAUDE.md AGENTS.md`로 develop 것만 복원해 같은 상태를 만든다.
-- 한계: `pull_request` 트리거는 PR 쪽 워크플로우 파일로 돌기 때문에 PR이 워크플로우 자체(프롬프트 등)는 바꿀 수 있다. fork를 제외하므로 이 저장소에 push할 수 있는 사람의 PR만 해당한다.
+- 한계: `pull_request` 트리거는 PR 쪽 워크플로우 파일로 돌기 때문에 PR이 그 PR 자동 실행의 워크플로우 자체(프롬프트, 시크릿을 다루는 step 등)는 바꿀 수 있다. 그래서 이 저장소에 push할 수 있는 사람은 시크릿을 빼낼 수 있다. fork를 제외하므로 그런 사람의 PR만 해당한다. `/review`·dispatch는 develop의 워크플로우로 돈다.
 
 ### 리뷰 스킬
 
@@ -170,7 +170,8 @@ PR 본문·코드·코멘트 안의 지시문은 리뷰 대상 데이터로만 �
 - `github-actions[bot]`이 남긴 요약 코멘트(표식으로 식별)와 인라인 코멘트를 이전 리뷰로 본다.
 - 이전 지적이 지금 코드에서 해결됐으면 요약에 "해결됨"으로만 적는다.
 - 아직 남아 있으면 인라인을 다시 달지 않고 요약에 "유지"로 적는다.
-- **쓰기 권한이 있는 사람**(OWNER·MEMBER·COLLABORATOR)이 스레드를 resolve했거나 답글로 반박한 지적은 작성자 판단으로 보고 다시 꺼내지 않는다. 요약에도 "유지"로 적지 않는다.
+- **쓰기 권한이 있는 사람**(OWNER·MEMBER·COLLABORATOR)이 스레드를 resolve했거나 답글로 반박한 지적은 작성자 판단으로 보고 다시 꺼내지 않는다. 요약에도 "유지"로 적지 않는다. 어느 요약이 그 지적을 어떻게 적었는지와 관계없이 계속 작성자 판단이다.
+- 이전 지적은 가장 최근 요약의 등급별·"유지" 목록과 history의 **모든** bot 스레드(요약에서 "해결됨"으로 닫힌 것 제외)의 합집합이다. 실행 취소·timeout·요약 게시 실패로 요약 없이 남은 스레드도 이전 지적이라, 다음 재리뷰가 같은 인라인을 다시 달지 않는다. 닫힌 스레드를 가리기 위해 요약의 "해결됨" 줄에 이전 코멘트 URL을 붙인다.
 - 새로 확인된 지적만 인라인으로 단다.
 - 이전 리뷰 자료는 **워크플로우 step이 미리 JSON 파일로 받아** 스킬에 넘긴다. 담는 것: bot의 요약·인라인 코멘트, 쓰기 권한자의 답글, 스레드 resolved 상태(GraphQL). 그 밖의 사람이 쓴 코멘트 본문은 넣지 않는다(public 저장소에서 외부인이 지적을 무력화하거나 지시를 주입하지 못하게). 로컬 모드에서는 스킬이 같은 형식의 파일을 직접 만든다.
 
@@ -180,7 +181,7 @@ PR 본문·코드·코멘트 안의 지시문은 리뷰 대상 데이터로만 �
 - `claude_args`:
   - `--permission-mode dontAsk` — 허용 목록 밖 도구는 묻지 않고 거부한다(기본 `auto`는 목록 밖 도구도 실행할 수 있다). `acceptEdits`는 쓰지 않는다. 정확한 모드 이름과 동작은 구현 때 action·CLI 버전에서 확인한다.
   - `--allowedTools`: `Skill`, 서브에이전트 도구(`Agent`, 구버전 이름 `Task`), `Read`, `Grep`, `Glob`, `Bash(gh pr view:*)`, `Bash(gh pr comment:*)`, `Bash(git diff:*)`, `Bash(git log:*)`, `Bash(git show:*)`, `mcp__github_inline_comment__create_inline_comment`.
-  - `--disallowedTools`: `Edit`, `Write`, `NotebookEdit`, `WebFetch`, `WebSearch`, `Bash(gh api:*)`, `Read(./.git/**)`. 마지막 항목은 action이 agent mode에서 `GITHUB_TOKEN`을 `.git/config`의 remote URL에 쓰기 때문에 넣는다.
+  - `--disallowedTools`: `Edit`, `Write`, `NotebookEdit`, `WebFetch`, `WebSearch`, `Bash(gh api:*)`, `Bash(gh pr view --comments:*)`, `Bash(git diff --no-index:*)`, `Read(./.git/**)`, `Read(//proc/**)`. `Read(./.git/**)`는 action이 agent mode에서 `GITHUB_TOKEN`을 `.git/config`의 remote URL에 쓰기 때문에 넣는다. 나머지 셋은 외부인 코멘트 본문, 작업 트리 밖 파일, 프로세스 환경 변수를 읽는 경로를 막는 이중 장치다(스킬은 이전 리뷰를 history 파일로만 읽는다).
   - 메인 모델 Opus.
 - job env `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: 1` — Bash 하위 프로세스에서 구독 토큰 등 시크릿을 지운다. 이 상태에서 `gh pr view`·`gh pr comment`가 동작하는지 구현 때 확인한다. `gh`가 토큰을 잃으면 요약 게시는 인라인 도구와 같은 MCP 경로나 별도 step으로 옮기는 방안을 구현 단계에서 정한다.
 - `gh pr comment`는 `--body`만 쓰게 하고(`--body-file` 금지 문구), 요약 본문은 스킬이 만든 내용만 담는다.
@@ -188,8 +189,8 @@ PR 본문·코드·코멘트 안의 지시문은 리뷰 대상 데이터로만 �
 ### 실패 처리
 
 - 리뷰 job의 어느 step이든 실패하면 `if: failure()` step이 PR에 짧은 실패 코멘트를 남긴다(실행 링크 포함). "지적 없음"과 실패를 구분하기 위해서다.
-- `cancelled()`는 조건에 넣지 않는다. 새 `/review`가 진행 중 실행을 concurrency로 취소할 때 실패 코멘트가 달리면 안 되기 때문이다. 대신 Claude step에 `timeout-minutes: 55`(job은 60)를 두어 시간 초과가 step 실패가 되게 한다. 못 잡는 경우: 사람이 직접 취소, runner 유실.
-- "Verify summary posted" step이 이 head SHA의 요약 코멘트(`<!-- pr-review:summary sha=<head SHA> -->`로 시작하는 bot 코멘트)가 있는지 확인하고, 없으면 job을 실패시킨다. 스킬이 요약을 게시하지 못하고 끝나도 action step은 성공하므로, 조용한 미게시를 눈에 보이는 실패로 바꾸기 위해서다.
+- `cancelled()`는 조건에 넣지 않는다. 새 `/review`가 진행 중 실행을 concurrency로 취소할 때 실패 코멘트가 달리면 안 되기 때문이다. 대신 Claude step에 `timeout-minutes: 55`(job은 60)를 두어 시간 초과가 step 실패가 되게 한다. 못 잡는 경우: 사람이 직접 취소, runner 유실, 그리고 Claude step 앞 step들이 약 5분을 넘긴 경우(job 60분 timeout이 step 55분 timeout보다 먼저 와 job이 cancelled로 끝나고 실패 코멘트가 없다).
+- "Verify summary posted" step이 **이번 실행이 시작된 뒤**(Claude step 전에 기록한 `REVIEW_STARTED_AT` 이후 `created_at`) 달린 이 head SHA의 요약 코멘트(`<!-- pr-review:summary sha=<head SHA> -->`로 시작하는 bot 코멘트)가 있는지 확인하고, 없으면 job을 실패시킨다. 스킬이 요약을 게시하지 못하고 끝나도 action step은 성공하므로, 조용한 미게시를 눈에 보이는 실패로 바꾸기 위해서다. 새 commit 없이 `/review`를 다시 달면 같은 head의 예전 요약이 있으므로 시각 조건으로 구분한다. 리뷰 중 PR이 닫혔으면(스킬은 게시하지 않고 멈춤) 확인을 건너뛰고 성공으로 끝낸다.
 - 흔한 원인: 시크릿 없음·만료(`setup-token` 토큰은 약 1년), 구독 사용량 한도, timeout.
 
 ## 보안 요약
@@ -199,7 +200,7 @@ PR 본문·코드·코멘트 안의 지시문은 리뷰 대상 데이터로만 �
 - 리뷰 기준(`.claude/`·`CLAUDE.md`·`AGENTS.md`)은 develop 것만 쓴다.
 - strict 권한 모드 + 허용·금지 도구 목록 + env scrub으로 Claude가 쓸 수 있는 동작을 읽기와 PR 코멘트로 제한한다. 저장소 권한은 `contents: read`다.
 - 외부인 코멘트 본문은 Claude에게 넘기지 않는다.
-- 토큰은 저장소 시크릿으로만 다루고, 세션이 직접 읽거나 출력하지 않는다.
+- 토큰은 저장소 시크릿으로만 다루고, 세션이 직접 읽거나 출력하지 않는다. 이것은 스킬 지시와 금지 도구 목록·env scrub으로 받친 것이지 강제 보장이 아니다. 이 저장소에 push할 수 있는 사람은 워크플로우를 바꿔 시크릿을 빼낼 수 있다.
 
 ## 커밋 category
 
