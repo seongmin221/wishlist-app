@@ -91,8 +91,11 @@ def decide(trigger: dict, pr: dict | None, repo: str) -> dict:
     manual = bool(trigger.get("manual"))
     if pr.get("draft") and not manual:
         return _result(False, "PR is a draft", number)
+    sha = head.get("sha")
+    if not sha or not isinstance(sha, str):
+        return _result(False, "PR head SHA missing", number)
     summary_only = bool(trigger.get("summary_only"))
-    return _result(True, "eligible", number, head.get("sha"), summary_only)
+    return _result(True, "eligible", number, sha, summary_only)
 
 
 def _write_output(result: dict) -> None:
@@ -103,7 +106,9 @@ def _write_output(result: dict) -> None:
             value = "true" if value else "false"
         elif value is None:
             value = ""
-        lines.append(f"{key}={str(value).replace(chr(10), ' ')}")
+        value = " ".join(str(value).splitlines())
+        value = "".join(c for c in value if c.isprintable())
+        lines.append(f"{key}={value}")
     text = "\n".join(lines) + "\n"
     path = os.environ.get("GITHUB_OUTPUT")
     if path:
@@ -128,7 +133,7 @@ def main() -> int:
             )
             pr = json.loads(out.stdout)
         result = decide(trigger, pr, repo)
-    except (KeyError, OSError, ValueError, subprocess.CalledProcessError) as e:
+    except Exception as e:  # noqa: BLE001 - guard must always exit 0
         result = _result(False, f"guard error: {type(e).__name__}")
     _write_output(result)
     print(f"review={result['review']} reason={result['reason']}", file=sys.stderr)

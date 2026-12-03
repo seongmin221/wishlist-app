@@ -1,10 +1,15 @@
+import contextlib
+import io
 import os
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import pr_review_guard
 from pr_review_guard import decide, trigger_from_event  # noqa: E402
 
 REPO = "seongmin221/wishlist-app"
@@ -92,6 +97,33 @@ class GuardTest(unittest.TestCase):
     def test_skipped_trigger_passes_reason_through(self):
         d = decide({"pr_number": None, "manual": False, "skip_reason": "nope"}, None, REPO)
         self.assertEqual((d["review"], d["reason"]), (False, "nope"))
+
+    def test_missing_head_sha_is_skipped(self):
+        for sha in (None, ""):
+            d = decide(auto(7), pr_json(sha=sha), REPO)
+            self.assertEqual((d["review"], d["reason"]), (False, "PR head SHA missing"))
+
+    def test_output_is_single_line_per_key(self):
+        result = {"review": False, "reason": "a\r\nb\x00c\x1bd", "pr_number": None,
+                  "head_sha": None, "summary_only": False}
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "out")
+            with mock.patch.dict(os.environ, {"GITHUB_OUTPUT": out}):
+                pr_review_guard._write_output(result)
+            lines = open(out).read().splitlines()
+        self.assertEqual(len(lines), 5)
+        self.assertEqual(lines[1], "reason=a bcd")
+
+    def test_cli_malformed_event_exits_zero(self):
+        with tempfile.TemporaryDirectory() as d:
+            ev = os.path.join(d, "ev.json"); out = os.path.join(d, "out")
+            for payload in ("[]", "not json", "null"):
+                open(ev, "w").write(payload)
+                env = {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": ev,
+                       "GITHUB_REPOSITORY": REPO, "GITHUB_OUTPUT": out}
+                with mock.patch.dict(os.environ, env), contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(pr_review_guard.main(), 0)
+                self.assertIn("review=false", open(out).read())
 
 
 if __name__ == "__main__":
