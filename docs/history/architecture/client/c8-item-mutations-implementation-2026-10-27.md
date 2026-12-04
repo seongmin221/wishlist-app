@@ -180,6 +180,19 @@ C7 설계·기록이 ITEM 번호를 섞어 적었다(예: "ITEM-07 검토", "ITE
 
 `0847efb`의 Android task는 구현자가 같은 commit에서 막 실행한 결과라 Gradle이 up-to-date로 판단했고, 테스트 결과 파일(310/310)로 확인했다.
 
+### 리뷰 반영 뒤 검증 (2026-12-03~04)
+
+PR #29를 연 뒤 코드 리뷰 수정 두 커밋(`948fa7b`, `5dd451c`)을 더했다. 모두 PR head `5dd451c`에서 실행했고 실패·오류·skip은 0이다. JDK는 Homebrew openjdk 17이다.
+
+| 항목 | 실행 환경 | 결과 |
+| --- | --- | --- |
+| CI android job과 같은 6개 작업(`:android:testDebugUnitTest` `testReleaseUnitTest` `lintDebug` `assembleDebug` `assembleRelease`, `:shared:testAndroidHostTest`) | 별도 macOS 계정, GitHub에서 새로 받은 소스, 2026-12-03 | BUILD SUCCESSFUL, 151 tasks 실행. 로그에 테스트 건수·lint 경고 수는 없다 |
+| `:android:testDebugUnitTest` | 이 worktree, 2026-12-03 | 311 tests (JUnit XML) |
+| `:shared:testAndroidHostTest` | 이 worktree, 2026-12-03 | 996 tests (JUnit XML) |
+| iOS `xcodebuild test` (전용 시뮬레이터 iPhone 17 Pro · iOS 26.5, 앱 접근성 켬, `CODE_SIGNING_ALLOWED=NO`) | 이 worktree, 2026-12-04 | 346 tests, TEST SUCCEEDED |
+
+`0847efb` 대비 Android 310→311, shared Android host 994→996, iOS 345→346이다. 리뷰에서 더한 테스트만큼 늘었다. 실행하지 않은 것은 `:shared:allTests`의 iOS simulator 전체(리뷰 중 관련 Presenter 테스트만 실행), iOS Release build, 기기 확인, CI 수동 실행이다.
+
 ### 기기·시뮬레이터 확인
 
 - **Android(Pixel 5 API 30 복제 AVD, `emulator-5580`, DEBUG Fake):** ⋯ 메뉴, 편집·저장(카테고리·목적 시트), 더티 취소→버리기 확인, 목적 시트 선택·해제·새로 만들기, 회전된 EXIF JPEG 선택→업로드→DEBUG media host 표시(회전이 픽셀에 반영됨), `고른 사진 빼기`, MEDIA-01 실제 Fake 실패→`다시 시도`→저장, ITEM-04 실패(`SAVE_FAILED`)·409(`CHANGED_ELSEWHERE`, 입력한 이름 유지), 삭제·삭제 실패, 분석 중 삭제만, 정보 보완→ITEM-07로 READY, `다시 분석`→분석 중, 연속 처리 확정·보류·`변경`·ITEM-08 실패 복귀·마지막 결정 저장 중·요약, 보완 오류·사진·다시 분석·요약. C5 카드→상세→뒤로 동작을 C8 이전 `8817789`와 같은 시드로 비교해 차이가 없음을 확인했다.
@@ -238,3 +251,5 @@ Android phase A 중 구현자가 serial 없이 `./gradlew :android:installDebug`
 - `f9dd720` bugfix: C8 안내 문구 두 플랫폼 통일
 - `0847efb` bugfix: 사진 선택과 다시 분석 경합·시트 결과 카드 고정
 - `docs: C8 상품 변경 흐름 구현 기록` (이 문서와 아키텍처·Q&A·INDEX 갱신)
+- `948fa7b` bugfix: C8 리뷰 반영 삭제 영향 조회·목적 중복·iOS 안내 문구
+- `5dd451c` bugfix: C8 리뷰 반영 되돌리기 사진 미리보기·상세 재분석 409 재조회
