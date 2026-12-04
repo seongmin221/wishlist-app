@@ -32,7 +32,7 @@
 
 | 종류 | 수 | 현재 상태 |
 | --- | ---: | --- |
-| 앱 서버 제품 API 동작 | **37** | B1 상품 생성·상세 2개, B2 category 4개, B3 목적 4개 route 연결, 나머지 27개 route 없음. 목적 삭제 영향·표시 metadata 등 후속 확장은 각 묶음에서 완료 |
+| 앱 서버 제품 API 동작 | **37** | B1~B10에서 37개 route 모두 연결(2026-10-27 B10 ARC 9개가 마지막). 실제 클라우드 연결·종단·출시 검증은 B11 |
 | 내부 작업 HTTP 동작 | **3** | 일반 Worker 연결, browser는 조건부 route/service만 있고 runtime 연결 없음, maintenance 신규 제안 |
 | 공통 health HTTP 동작 | **1** | `/health` 구현 |
 | 와이어프레임 | **43** | 아래 W01~W43 모두 API 또는 기기/외부 서비스 책임에 연결 |
@@ -117,17 +117,17 @@ PUR-02의 ‘새로 만들고 이 상품에 연결’은 반환 ID를 해당 검
 
 | API ID | Method·path | 지원 동작·근거 | 요청의 핵심 | 응답·결과의 필수 데이터 | 구현 |
 | --- | --- | --- | --- | --- | --- |
-| ARC-01 | `GET /v1/purposes/{id}/archive-preview` | 비교 끝내기·구매 후보 선택·아카이브 확인·전체 후보 펼침 · S5 | purpose ID, cursor/limit, 선택 purchasedItemId | 목적/후보 count·선택 구매 요약·페이지 후보·허용 여부·purpose/membership version·전체 후보 상태를 나타내는 previewToken | 없음 |
-| ARC-02 | `POST /v1/purposes/{id}/archives` | 아카이브 최종 확정, 구매 없음을 포함 · S5 | purchasedItemId 또는 null, previewToken, expectedVersion, Idempotency-Key | archive ID·snapshot·종료 시각, 목적+**전체** 후보 ARCHIVED. 확인 후 변화는 409, 빈 목적 거절 | 없음 |
-| ARC-03 | `GET /v1/archives` | 끝난 비교 목록 · S5/S7 | cursor/limit | 기록 ID·제목·후보 수·종료 시각·사진 최대3개·목적 아이콘 snapshot·선택 구매 요약·cursor | 없음 |
-| ARC-04 | `GET /v1/archives/{id}` | 구매 있음/없음 상세, 제목 편집 초기값, 복원/삭제 메뉴·확인 요약 · S5/S7 | archive ID | 제목·원래 목적 snapshot/iconKey·후보 수·구매 요약·version·allowedActions·복원/삭제 영향 요약. 활성 목적/category join 없이 과거 표시 | 없음 |
-| ARC-05 | `GET /v1/archives/{id}/items` | 상세·삭제 확인에서 많은 후보 조회·펼침 · S5/S7 | cursor/limit | 당시 상품명·이미지·category명·구매 표시·원본 item ID·snapshot cursor. 구매 상품 있으면 맨 앞 정렬 | 없음 |
-| ARC-06 | `PATCH /v1/archives/{id}` | 기록 제목 저장 · S5 | title, expectedVersion | 갱신 archive·version. 목적의 원래 이름·다른 목적을 수정하지 않음 | 없음 |
-| ARC-07 | `GET /v1/archives/{id}/restoration-preview` | 비교 다시 열기 전 현재 복원 가능 여부·영향 확인 · S5 | archive ID | 목적/후보 전체 복원·구매 해제·기록 제거 요약, 사라진 category 등 현재 참조 문제·version·previewToken | 없음 |
-| ARC-08 | `POST /v1/archives/{id}/restorations` | 다시 열기 확정 · S5 | expectedVersion·previewToken·Idempotency-Key | 원래 목적+전체 item 복원·구매 지정 제거·archive 목록 제거를 한 transaction으로 처리 | 없음 |
-| ARC-09 | `DELETE /v1/archives/{id}` | 기록 묶음 전체 삭제 · S5 | archive version | 전체 기록 삭제. 개별 후보 삭제/부분 복원/실행 취소는 제공하지 않음 | 없음 |
+| ARC-01 | `GET /v1/purposes/{id}/archive-preview` | 비교 끝내기·구매 후보 선택·아카이브 확인·전체 후보 펼침 · S5 | purpose ID, cursor/limit, 선택 purchasedItemId | 목적/후보 count·선택 구매 요약·페이지 후보·허용 여부·purpose/membership version·전체 후보 상태를 나타내는 previewToken | **구현(B10a)**: 전체 ACTIVE 후보 fingerprint token(구매 선택 포함)·createdAt DESC 배타 cursor·EMPTY_PURPOSE/TOO_MANY_CANDIDATES·분석 중 수 |
+| ARC-02 | `POST /v1/purposes/{id}/archives` | 아카이브 최종 확정, 구매 없음을 포함 · S5 | purchasedItemId 또는 null, previewToken, expectedVersion, Idempotency-Key | archive ID·snapshot·종료 시각, 목적+**전체** 후보 ARCHIVED. 확인 후 변화는 409, 빈 목적 거절 | **구현(B10a)**: 목적+전체 후보 ARCHIVED·진행 job 취소·snapshot·receipt replay 한 transaction, 확인 뒤 변화 409 |
+| ARC-03 | `GET /v1/archives` | 끝난 비교 목록 · S5/S7 | cursor/limit | 기록 ID·제목·후보 수·종료 시각·사진 최대3개·목적 아이콘 snapshot·선택 구매 요약·cursor | **구현(B10a)**: 최근 종료순 배타 cursor·사진 3개·구매 요약·totalCount |
+| ARC-04 | `GET /v1/archives/{id}` | 구매 있음/없음 상세, 제목 편집 초기값, 복원/삭제 메뉴·확인 요약 · S5/S7 | archive ID | 제목·원래 목적 snapshot/iconKey·후보 수·구매 요약·version·allowedActions·복원/삭제 영향 요약. 활성 목적/category join 없이 과거 표시 | **구현(B10a)**: snapshot만 읽음·allowedActions |
+| ARC-05 | `GET /v1/archives/{id}/items` | 상세·삭제 확인에서 많은 후보 조회·펼침 · S5/S7 | cursor/limit | 당시 상품명·이미지·category명·구매 표시·원본 item ID·snapshot cursor. 구매 상품 있으면 맨 앞 정렬 | **구현(B10a)**: position 순(구매 0, 나머지 createdAt DESC)·snapshot cursor |
+| ARC-06 | `PATCH /v1/archives/{id}` | 기록 제목 저장 · S5 | title, expectedVersion | 갱신 archive·version. 목적의 원래 이름·다른 목적을 수정하지 않음 | **구현(B10b)**: version CAS·목적 이름 규칙·같은 값 no-op |
+| ARC-07 | `GET /v1/archives/{id}/restoration-preview` | 비교 다시 열기 전 현재 복원 가능 여부·영향 확인 · S5 | archive ID | 목적/후보 전체 복원·구매 해제·기록 제거 요약, 사라진 category 등 현재 참조 문제·version·previewToken | **구현(B10c)**: 목적 한도·삭제 category 재지정 대상·token |
+| ARC-08 | `POST /v1/archives/{id}/restorations` | 다시 열기 확정 · S5 | expectedVersion·previewToken·Idempotency-Key | 원래 목적+전체 item 복원·구매 지정 제거·archive 목록 제거를 한 transaction으로 처리 | **구현(B10c)**: 원래 목적·전체 후보 ACTIVE·재지정·중복 쌍 재계산·기록 제거·receipt replay |
+| ARC-09 | `DELETE /v1/archives/{id}` | 기록 묶음 전체 삭제 · S5 | archive version | 전체 기록 삭제. 개별 후보 삭제/부분 복원/실행 취소는 제공하지 않음 | **구현(B10c)**: 상품 DELETED tombstone·사진 해제·목적 DELETED·기록 제거·삭제 receipt replay |
 
-archive 삭제 count와 펼침 목록은 ARC-04/ARC-05를 재사용한다. immutable 후보 snapshot만 보이는 삭제 확인용 별도 GET은 만들지 않는다. ARC-07은 **현재** category 등 참조의 상태를 평가하는 읽기이므로 immutable 기록 조회와 역할이 다르다. 복원 예외의 구체적인 처리 규칙은 아직 결정이 필요하다.
+archive 삭제 count와 펼침 목록은 ARC-04/ARC-05를 재사용한다. immutable 후보 snapshot만 보이는 삭제 확인용 별도 GET은 만들지 않는다. ARC-07은 **현재** category 등 참조의 상태를 평가하는 읽기이므로 immutable 기록 조회와 역할이 다르다. 복원 예외는 [B10 결정](../../history/product-planning/mvp/decisions/b10-archive-lifecycle-policy-2026-10-27.md)과 [아카이브 생명주기 계약](archive-lifecycle-api.md)을 따른다.
 
 ARC-01 previewToken은 전체 후보 상태를 나타내며 해당 page의 item IDs만 나타내면 안 된다. ARC-02는 확인한 전체 후보를 대상으로 한다. 구매 상품 지정은 별도의 ‘구매 확정 API’가 아니라 ARC-02의 optional 입력이다. 웹뷰 결제 결과로 자동 호출하지 않는다.
 
@@ -259,13 +259,13 @@ FlowMap은 위 화면 사이 navigation의 근거이며 별도 endpoint를 요�
 | 서버 할 일 합계 | **B4 해결**: 별도 합계 필드 없음(C안). 그룹별 count만 반환하고 필요하면 client에서 합산 | HOME-01 |
 | 후보 추가 초기 filter·선택 유지 | **B8 결정: C5 이관.** 서버는 요청의 명시 filter만 적용하고 선택을 저장하지 않는다. 한 category 목적·빈 목적·혼합 category의 초기값과 filter 변경 시 선택 유지는 C5에서 정한다 | PUR-07/PUR-08 |
 | 연속 처리 재진입/restart | **B4 해결**: 살아 있는 화면은 현재 anchor 재조회, 앱 신규 실행은 최신 첫 구간. restart는 기기 skip 초기화와 현재 미완료 재조회이며 CONFIRMED/DEFERRED 검토 재노출 없음. 별도 restart API 없음 | HOME-02/ITEM-08 |
-| 상품명·브랜드·archive 제목 입력 제한 | 목적은 **B3 해결**(이름40/설명200 code point·중복 허용). 상품명·브랜드·archive 제목은 추가 확인 | ITEM-04/ITEM-07, ARC-06 |
-| 상품 후보 수 상한·bulk 최대 크기 | 목적 수는 **B3 해결**(ACTIVE 30개·60초 10건). 상품 window 규칙은 있음. 후보 이동 bulk는 **B8 해결**(서로 다른 상품 1~100개). archive bulk는 별도 확인 | PUR-07/PUR-08, ARC-01/ARC-02 |
+| 상품명·브랜드·archive 제목 입력 제한 | 목적은 **B3 해결**(이름40/설명200 code point·중복 허용). 상품명·브랜드는 **B7 해결**(200자). archive 제목은 **B10 해결**(목적 이름 규칙 40 code point) | ITEM-04/ITEM-07, ARC-06 |
+| 상품 후보 수 상한·bulk 최대 크기 | 목적 수는 **B3 해결**(ACTIVE 30개·60초 10건). 상품 window 규칙은 있음. 후보 이동 bulk는 **B8 해결**(서로 다른 상품 1~100개). archive는 **B10 해결**(후보 500개 상한, [B10 결정](../../history/product-planning/mvp/decisions/b10-archive-lifecycle-policy-2026-10-27.md)) | PUR-07/PUR-08, ARC-01/ARC-02 |
 | 중복 여러 후보·다른 판매처 동일 상품 | **B9 해결**: 쌍별 판단, 판매처 간은 GTIN/브랜드+MPN만, 실패 기존 항목은 SAME_URL 안내·판단 허용, 검토 밖 새 항목도 후보 저장(안내 위치는 C10) | DUP-01/DUP-02 |
 | 새 자원 만들기와 편집 취소 | purpose는 **B3 해결**: 취소 뒤에도 생성한 목적 유지(빈 목적 자동 삭제 금지). category의 수명은 별도 확인 | CAT-03 + ITEM-04/ITEM-07/ITEM-08 |
-| archive 목적 snapshot·복원 예외 | 최신 상세는 목적 아이콘 필요. 설명/color/icon의 복원 범위·삭제 custom 참조·archive 제목 수정 후 목적 이름 복원 기준 확인 | ARC-02/ARC-04/ARC-07/ARC-08 |
-| 아카이브 후보의 분석 상태 | 일반적으로 비교 가능 item을 다루지만 PROCESSING/보완 필요 후보를 목적에 추가·archive할 수 있는지 명확히 필요 | PUR-07/PUR-08, ARC-01/ARC-02/ARC-08 |
-| archive 정렬·snapshot 후보 순서 | 최근 종료순은 디자인의 가정, 구매 item 맨앞은 최신 결정. 나머지 후보 sort 고정 필요 | ARC-03/ARC-05 |
+| archive 목적 snapshot·복원 예외 | **B10 해결**: 목적 이름·설명·color·icon snapshot, 복원은 원래 목적 row 그대로(수정 제목 미반영), 삭제 custom category는 CUSTOM_CATEGORY_DELETED 재지정, ACTIVE 30개면 복원 거절 | ARC-02/ARC-04/ARC-07/ARC-08 |
+| 아카이브 후보의 분석 상태 | 후보 추가는 **B8 해결**(PROCESSING 제외). archive는 **B10 해결**: 모든 분석 상태 포함, 분석 중은 job 취소 후 FAILED_RETRYABLE로 보존·복원 뒤 REANALYZE, 자동 재분석 없음 | PUR-07/PUR-08, ARC-01/ARC-02/ARC-08 |
+| archive 정렬·snapshot 후보 순서 | **B10 해결**: 목록 종료 시각 DESC·ID DESC, 후보는 구매 맨앞 뒤 createdAt DESC·ID DESC, 목록 사진은 앞 3개 | ARC-03/ARC-05 |
 | Share Extension 직접 전송 | C3는 app group inbox에 기록 후 본 앱 전송으로 확정([ADR-030](../../history/architecture/client/ADR-030-share-receipt-mode.md)). 실제 background 직접 전송은 인증 연결 단계에서 구현·검증 | ITEM-01, client share 수신 |
 | image 저장 제한·외부 이미지 영속 보관 | **B6 해결**: [B6 결정](../../history/product-planning/mvp/decisions/b6-media-upload-policy-2026-10-12.md). JPEG 5MiB·긴 변 2048, GCS private bucket signed PUT, 외부 이미지는 URL만 보관·깨지면 placeholder | MEDIA-01/MEDIA-02, ITEM/ARC GET |
 

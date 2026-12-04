@@ -51,7 +51,7 @@ class DatabaseMigrationTest {
                 connection.createStatement().use { statement ->
                     statement.executeQuery("select version from flyway_schema_history where success order by installed_rank").use { rows ->
                         val versions = buildList { while (rows.next()) add(rows.getString(1)) }
-                        assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23"), versions)
+                        assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24"), versions)
                     }
                 }
             }
@@ -485,6 +485,54 @@ class DatabaseMigrationTest {
                     receipt(id = UUID.randomUUID(), token = "a".repeat(63)))) {
                     assertFailsWith<SQLException>(sql) { exec(sql) }
                 }
+                DatabaseFactory.migrationConfiguration(database.jdbcUrl, database.username, database.password).load().validate()
+            }
+        }
+    }
+
+    @Test fun `V24 upgrade keeps V23 rows and adds owner scoped archive records with their snapshot`() {
+        PostgresTestContainer().use { database ->
+            database.start()
+            DatabaseFactory.migrationConfiguration(database.jdbcUrl, database.username, database.password).target("23").load().migrate()
+            database.createConnection("").use { c ->
+                val owner = UUID.randomUUID(); val purpose = UUID.randomUUID(); val item = UUID.randomUUID()
+                fun exec(sql: String) = c.createStatement().use { it.executeUpdate(sql) }
+                exec("insert into app_users(id) values ('$owner')")
+                exec("insert into purposes(id,owner_id,name,color_key,icon_key,activity_at) values ('$purpose','$owner','목적','CORAL','HEART',clock_timestamp())")
+                exec("""insert into wishlist_items(id,owner_id,client_submission_id,source_url,analysis_status,lifecycle_status,purpose_id,purpose_source)
+                    values ('$item','$owner','${UUID.randomUUID()}','https://shop.example/a','READY','ACTIVE','$purpose','USER')""")
+                val before = listOf(snapshot(c, "wishlist_items", emptyList()), snapshot(c, "purposes", emptyList()))
+                DatabaseFactory.migrate(database.jdbcUrl, database.username, database.password)
+                assertEquals(before, listOf(snapshot(c, "wishlist_items", emptyList()), snapshot(c, "purposes", emptyList())))
+
+                val archive = UUID.randomUUID()
+                fun record(id: UUID = archive, ownerId: Any = owner, purposeId: UUID = purpose, title: String = "목적", count: Int = 1, purchased: String = "null") =
+                    """insert into archives(id,owner_id,purpose_id,title,purpose_name,purpose_color_key,purpose_icon_key,purchased_item_id,candidate_count)
+                        values ('$id','$ownerId','$purposeId','$title','목적','CORAL','HEART',$purchased,$count)"""
+                fun snap(position: Int = 0, itemId: UUID = item, kind: String = "'PUBLIC'", category: String = "'C026'", name: String = "'이름'") =
+                    """insert into archive_items(archive_id,owner_id,position,item_id,purchased,source_url,category_kind,category_id,category_name,item_created_at)
+                        values ('$archive','$owner',$position,'$itemId',false,'https://shop.example/a',$kind,$category,$name,clock_timestamp())"""
+                assertEquals(1, exec(record(purchased = "'$item'")))
+                assertEquals(1, exec(snap()))
+                for (sql in listOf(record(), record(id = UUID.randomUUID()), record(id = UUID.randomUUID(), ownerId = UUID.randomUUID(), purposeId = UUID.randomUUID()),
+                    record(id = UUID.randomUUID(), purposeId = UUID.randomUUID()), snap(), snap(position = 1), snap(position = 2, itemId = UUID.randomUUID()),
+                    snap(position = 3, kind = "null"), snap(position = 4, kind = "'OTHER'"))) {
+                    assertFailsWith<SQLException>(sql) { exec(sql) }
+                }
+                val other = UUID.randomUUID()
+                exec("insert into purposes(id,owner_id,name,color_key,icon_key,activity_at) values ('$other','$owner','다른','CORAL','HEART',clock_timestamp())")
+                for (sql in listOf(record(id = UUID.randomUUID(), purposeId = other, title = ""), record(id = UUID.randomUUID(), purposeId = other, count = 0),
+                    record(id = UUID.randomUUID(), purposeId = other, count = 501), record(id = UUID.randomUUID(), purposeId = other, purchased = "'${UUID.randomUUID()}'"))) {
+                    assertFailsWith<SQLException>(sql) { exec(sql) }
+                }
+                assertEquals(1, exec("delete from archives where id='$archive'"))
+                c.createStatement().use { s -> s.executeQuery("select count(*) from archive_items").use { r -> assertTrue(r.next()); assertEquals(0, r.getInt(1)) } }
+                exec("""insert into archive_receipts(owner_id,operation,idempotency_key,request_fingerprint,archive_id,result_json)
+                    values ('$owner','RESTORE_ARCHIVE','${UUID.randomUUID()}','${"a".repeat(64)}','$archive','{"schema":1}')""")
+                assertFailsWith<SQLException> { exec("""insert into archive_receipts(owner_id,operation,idempotency_key,request_fingerprint,archive_id,result_json)
+                    values ('$owner','MOVE','${UUID.randomUUID()}','${"a".repeat(64)}','$archive','{}')""") }
+                exec("insert into archive_deletion_receipts(owner_id,archive_id,expected_version) values ('$owner','$archive',1)")
+                assertFailsWith<SQLException> { exec("insert into archive_deletion_receipts(owner_id,archive_id,expected_version) values ('$owner','$archive',2)") }
                 DatabaseFactory.migrationConfiguration(database.jdbcUrl, database.username, database.password).load().validate()
             }
         }

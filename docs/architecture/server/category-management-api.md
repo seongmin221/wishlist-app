@@ -109,7 +109,7 @@ ITEM-01 생성, owner GET 및 replay는 동일한 B1 mapper를 사용한다.
 `kind: PUBLIC|CUSTOM`을 함께 제공하며 미지정일 때 이 값들은 null이다.
 custom 이름은 owner의 현재 row를 읽으므로 활성 상품 GET에 편집된 표시명이 반영된다.
 category 편집만으로 item version, 출처, reviewStatus 및 기존 연결을 초기화하지 않는다.
-archive snapshot은 B10 계약에 속한다. [상품 읽기 API](wishlist-item-read-api.md)를 따른다.
+archive snapshot은 [B10 아카이브 계약](archive-lifecycle-api.md)에 속한다. [상품 읽기 API](wishlist-item-read-api.md)를 따른다.
 
 ```json
 {"category":{"id":"11111111-1111-4111-8111-111111111111","name":"책상 장비","parentId":"G003","kind":"CUSTOM","source":"AI","missingReason":null}}

@@ -148,6 +148,7 @@ fun Route.apiRoutes(source: DataSource, dispatchAfterCommit: (UUID) -> Unit, med
     purposeRoutes(PurposeService(source), media.signer, resolve)
     candidateRoutes(CandidateHandlers.of(source), media.signer, resolve)
     duplicateRoutes(DuplicateHandlers.of(source), media.signer, resolve)
+    archiveRoutes(ArchiveHandlers.of(source), media.signer, resolve)
 }
 
 private fun openMediaStorage(config: MediaStorageConfig, resources: RuntimeResources): MediaStorage = when (config) {

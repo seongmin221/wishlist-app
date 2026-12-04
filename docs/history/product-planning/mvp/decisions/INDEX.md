@@ -36,3 +36,4 @@ MVP 사용자 흐름별 제품 결정과 당시의 판단 근거를 모은다. �
 - [아카이브와 삭제 안전장치](archive-delete-safeguards.md) — 확정 · 2026-09-05
 - [B8 후보 이동과 삭제 정책](b8-candidate-move-deletion-policy-2026-10-24.md) — 확정 · 2026-10-24
 - [B9 중복 후보 정책](b9-duplicate-resolution-policy-2026-10-24.md) — 확정 · 2026-10-24 · 판매처 간 식별 코드·쌍별 판단·검토 밖 후보 저장
+- [B10 아카이브 생명주기 정책](b10-archive-lifecycle-policy-2026-10-27.md) — 확정 · 2026-10-27 · 분석 중 후보 중단·목적 한도 복원 거절·삭제 category 재지정·후보 500개 상한

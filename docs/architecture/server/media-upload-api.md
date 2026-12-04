@@ -4,7 +4,7 @@
 
 ## 적용 범위
 
-Firebase 인증 owner가 사진 보관함에서 고른 사진을 private 저장소에 직접 올리고, 검증된 READY `mediaId`를 받는 계약이다. 상품 연결은 B7의 ITEM-04·07([상품 사용자 변경 계약](wishlist-item-mutation-api.md))이 하고, archive snapshot 참조는 B10이다. 실제 bucket·signBlob 권한·URL 만료는 B11에서 확인한다. 결정은 [B6 제품·운영 결정](../../history/product-planning/mvp/decisions/b6-media-upload-policy-2026-10-12.md), 설계 근거는 [B6 spec](../../superpowers/specs/2026-10-12-b6-media-upload-design.md)에 있다.
+Firebase 인증 owner가 사진 보관함에서 고른 사진을 private 저장소에 직접 올리고, 검증된 READY `mediaId`를 받는 계약이다. 상품 연결은 B7의 ITEM-04·07([상품 사용자 변경 계약](wishlist-item-mutation-api.md))이 하고, archive snapshot 참조는 B10에서 `MediaReferences`에 추가했다([아카이브 계약](archive-lifecycle-api.md#snapshot)). 실제 bucket·signBlob 권한·URL 만료는 B11에서 확인한다. 결정은 [B6 제품·운영 결정](../../history/product-planning/mvp/decisions/b6-media-upload-policy-2026-10-12.md), 설계 근거는 [B6 spec](../../superpowers/specs/2026-10-12-b6-media-upload-design.md)에 있다.
 
 ## 흐름
 

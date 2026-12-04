@@ -54,10 +54,12 @@ class PurposeListAndEditTest {
         val owner = UUID.randomUUID(); val service = PurposeService(source)
         val kept = service.create(owner, UUID.randomUUID(), input).purpose
         val archived = service.create(owner, UUID.randomUUID(), input.copy(name = "archived")).purpose
-        analysisSql(source, "update purposes set lifecycle_status='ARCHIVED' where id='${archived.id}'")
+        seedItem(source, owner, ItemSeed(purpose = archived.id, purposeSource = "USER"))
+        // B10: the archive entry counts archive records, so the purpose is archived through ARC-02.
+        source.archiveNow(owner, archived.id)
         val page = service.list(owner, PurposeProjection.SUMMARY, 30, null)
         assertEquals(listOf(kept.id), page.entries.map { it.purpose.id })
-        assertEquals(1, page.activeCount); assertEquals(1, page.archivedCount)
+        assertEquals(1, page.activeCount); assertEquals(1, page.archivedCount); assertEquals(listOf("archived"), page.recentArchiveTitles)
         assertNull(service.get(owner, archived.id))
         assertTrue(service.list(UUID.randomUUID(), PurposeProjection.SUMMARY, 30, null).entries.isEmpty())
     }

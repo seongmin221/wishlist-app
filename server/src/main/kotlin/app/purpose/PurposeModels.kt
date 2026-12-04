@@ -11,8 +11,10 @@ data class Purpose(
     val id: UUID, val input: PurposeInput, val version: Int, val membershipVersion: Int, val candidateCount: Long,
     val activityAt: Instant, val activityKind: PurposeActivityKind, val createdAt: Instant, val updatedAt: Instant,
 ) {
-    /** State-allowed actions. DELETE/ADD_CANDIDATES/ARCHIVE are implemented in B8/B10. */
-    val allowedActions: List<PurposeAction> get() = PurposeAction.entries.filter { it != PurposeAction.ARCHIVE || candidateCount > 0 }
+    /** State-allowed actions. ARCHIVE needs 1..500 candidates (B10 decision 4). */
+    val allowedActions: List<PurposeAction> get() = PurposeAction.entries.filter {
+        it != PurposeAction.ARCHIVE || candidateCount in 1..app.archive.ArchiveLimits.MAX_CANDIDATES
+    }
 }
 
 data class PurposeCreation(val purpose: Purpose, val activeCount: Int, val replayed: Boolean)
@@ -32,8 +34,9 @@ enum class PurposeProjection { SUMMARY, SELECT }
 data class PurposeCursorPosition(val activityAt: Instant, val id: UUID)
 data class PurposePreview(val itemId: UUID, val imageUrl: String?, val mediaId: UUID? = null, val mediaObjectKey: String? = null)
 data class PurposeListEntry(val purpose: Purpose, val previews: List<PurposePreview>)
+/** [archivedCount] and [recentArchiveTitles] come from the owner's archive records, newest first. */
 data class PurposePage(val projection: PurposeProjection, val entries: List<PurposeListEntry>, val next: PurposeCursorPosition?,
-    val activeCount: Int, val archivedCount: Int)
+    val activeCount: Int, val archivedCount: Int, val recentArchiveTitles: List<String> = emptyList())
 
 data class PurposeChanges(
     val name: String? = null,

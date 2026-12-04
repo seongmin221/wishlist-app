@@ -5,7 +5,7 @@
 ## 적용 범위
 
 Firebase 인증 owner별 PUR-01~04 계약이다. 목적 삭제 PUR-05/06과 후보 추가·이동 PUR-07/08은 B8,
-archive 생명주기는 B10 계약에 속한다. 제품 규칙은 [구매 후보 정리](../../product/organize-candidates.md),
+archive 생명주기는 [B10 아카이브 계약](archive-lifecycle-api.md)에 속한다. 제품 규칙은 [구매 후보 정리](../../product/organize-candidates.md),
 결정 경위는 [B3 제품 결정](../../history/product-planning/mvp/decisions/b3-purpose-api-policy-2026-10-07.md)에 있다.
 AI 목적 후보와 반영 보호는 [AI 목적 후보](purpose-ai-candidates.md), DB 경계는
 [상태 영속성](wishlist-state-persistence.md#b3-목적-schema와-잠금)을 따른다.
@@ -61,8 +61,8 @@ description 생략과 null은 같은 null로 정규화한다.
 - `createdAt`, `updatedAt`, `allowedActions`
 
 **allowedActions**
-- `EDIT, DELETE, ADD_CANDIDATES`이고, candidateCount ≥ 1일 때만 `ARCHIVE`가 붙는다.
-- 이는 상태가 허용하는 행동이다(B1 상품의 REANALYZE와 같다). DELETE·ADD_CANDIDATES·ARCHIVE API는 B8/B10에서 연결되며, 그 전까지 클라이언트는 fake 또는 비활성으로 처리한다.
+- `EDIT, DELETE, ADD_CANDIDATES`이고, candidateCount가 1~500일 때만 `ARCHIVE`가 붙는다.
+- 이는 상태가 허용하는 행동이다(B1 상품의 REANALYZE와 같다). DELETE·ADD_CANDIDATES는 B8, ARCHIVE는 B10(ARC-01/02)에서 연결했다. ARCHIVE는 후보 1~500개일 때만 허용한다.
 
 **candidateCount**는 같은 owner·ACTIVE·현재 purpose 일치 상품 전부를 센다. 분석·검토·보완 상태는 따지지 않는다. B4 ITEM-02의 `purposeId` filter도 같은 집합을 반환해야 한다.
 
@@ -85,7 +85,7 @@ description 생략과 null은 같은 null로 정규화한다.
 - 다른 projection·owner의 cursor와 해석할 수 없는 값은 400 `INVALID_PURPOSE_CURSOR`다.
 - 정렬 key인 activityAt은 후보가 들어올 때(AI 연결 포함) 갱신된다. 그래서 페이지 사이에 앞으로 올라간 목적은 다음 페이지에서 빠지고, 뒤로 간 목적은 반복될 수 있다. 의도한 동작이다. ACTIVE 목적은 최대 30개이고 limit 기본·최대값도 30이므로, limit을 생략하면 한 번의 snapshot 응답으로 전체 목록을 받는다. 클라이언트는 limit을 생략하고, 진입·foreground·새로고침 때 처음부터 다시 읽는다.
 
-**archiveSummary `{count, recentTitles}`**: B3에는 archive를 만드는 경로가 없다. 그래서 count는 ARCHIVED 목적의 실제 수(현재 0)이고 recentTitles는 `[]`다. B10에서 archive 기록의 수·최근 종료 제목으로 출처를 바꾼다.
+**archiveSummary `{count, recentTitles}`**: B10부터 owner의 archive 기록 수와 최근 종료순 기록 제목 최대 3개다(ARC-03과 같은 순서, 수정된 기록 제목 반영). B3~B9에는 archive 경로가 없어 항상 0과 `[]`였다.
 
 ## PUR-04 편집
 
