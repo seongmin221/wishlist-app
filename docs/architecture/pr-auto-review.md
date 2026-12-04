@@ -55,6 +55,7 @@ gh secret set CLAUDE_CODE_OAUTH_TOKEN
   - `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`이면 Claude Code가 Bash를 bubblewrap·socat 샌드박스에서만 실행한다. action은 `allowed_non_write_users`일 때만 이 의존성을 설치하므로 워크플로우가 직접 설치한다. 없으면 모든 Bash가 "Sandbox dependencies not available"로 실패한다.
   - 같은 조건에서 `--permission-mode`는 default로 강제되고, 샌드박스 안 Bash는 허용 목록 밖 명령(`cat` 등)도 자동 허용된다. `cd`를 앞에 붙인 명령은 거부된다. Bash의 실제 경계는 샌드박스다.
   - `gh`는 scrub 아래에서도 토큰을 유지한다.
+  - `gh pr comment --body '…'` 본문에 줄바꿈 뒤 `#`(마크다운 제목)이 오면 Claude Code가 명령을 거부한다. 요약 형식은 제목 대신 굵은 글씨를 쓴다. 여러 줄 본문 자체는 통과한다.
   - 서브에이전트를 백그라운드로 띄우고 응답을 끝내면 세션이 끝나 리뷰가 게시되지 않는다. 스킬이 `run_in_background: false`를 요구한다.
 - action은 Claude 출력 전체를 숨긴다. "Summarize Claude session" step이 도구 호출·오류 앞부분·최종 응답만 로그에 남기므로 실패 원인은 여기서 본다.
 - 스킬을 고친 브랜치는 `gh workflow run pr-review.yml --ref <브랜치> -f pr=<번호>`로 병합 전에 시험할 수 있다(dispatch는 워크플로우 ref의 `.claude/`를 쓴다). PR·`/review` 실행은 항상 develop의 스킬을 쓴다.
