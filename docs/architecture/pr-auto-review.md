@@ -47,7 +47,7 @@ gh secret set CLAUDE_CODE_OAUTH_TOKEN
 
 ## 리뷰 기준 바꾸기
 
-리뷰 기준은 `.claude/skills/pr-review/`(영역별 체크리스트는 `references/`)와 `AGENTS.md`다. 이 파일들은 PR 문맥에서 항상 develop 것으로 복원되므로, 기준을 바꾸는 PR은 **병합된 뒤부터** 적용된다. 그 PR 자신의 리뷰는 이전 기준으로 돈다. 워크플로우 파일 자체를 바꾸는 PR은 그 PR의 자동 실행(`pull_request`)에만 바뀐 워크플로우가 쓰인다. `/review`(`issue_comment`)와 dispatch는 항상 develop의 워크플로우로 돈다.
+리뷰 기준은 `.claude/skills/pr-review/`(영역별 체크리스트는 `references/`)와 `AGENTS.md`다. 이 파일들은 PR 문맥에서 항상 develop 것으로 복원되므로, 기준을 바꾸는 PR은 **병합된 뒤부터** 적용된다. 그 PR 자신의 리뷰는 이전 기준으로 돈다. 워크플로우 파일 자체를 바꾸는 PR은 그 PR의 자동 실행(`pull_request`)에만 바뀐 워크플로우가 쓰인다. `/review`(`issue_comment`)는 항상 develop의 워크플로우·리뷰 기준으로 돈다. dispatch는 워크플로우 ref(보통 develop)의 워크플로우·리뷰 기준으로 돌고, `--ref`로 다른 브랜치를 고르면 그 브랜치 것을 쓴다.
 
 ## 알려진 한계
 
