@@ -1,0 +1,120 @@
+package app.wishlist.shared.presentation
+
+import app.wishlist.shared.core.ClientResult
+import app.wishlist.shared.core.SessionSnapshot
+import app.wishlist.shared.domain.JpegPhoto
+import app.wishlist.shared.domain.PhotoDraft
+import app.wishlist.shared.domain.PhotoUploadStatus
+import app.wishlist.shared.domain.PreparedPhoto
+import app.wishlist.shared.model.MediaAsset
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+
+/**
+ * The photo of one edit draft (C8 detail edit and the 정보 보완 flow card): a pick is prepared (KMP
+ * JPEG clean-up, off the lane) and uploaded at once for the snapshot it was picked under.
+ *
+ * - Each pick or retry gets a new token; an answer is published only while the draft still shows that
+ *   token, so a second pick supersedes the first and a dropped pick never comes back.
+ * - [retry] uploads the same picked bytes again (a fresh upload: the uploader makes a new MEDIA-01 key).
+ * - [revert] goes back to the photo before the pick. [drop] stops the upload (the server cleans an
+ *   unused media); [reset] also forgets the photo before the pick.
+ * - Steps and publications follow the owner's lane rules ([lane]): repository work off the lane, publication
+ *   on [scope] (the owner's lane) inside the session gate of the pick's snapshot, only while the job is active.
+ *
+ * Confined to the owner's lane. [photo] reads the draft's photo now (null: no draft); [setPhoto] writes
+ * it into the draft and publishes.
+ */
+internal class DraftPhotoUploads(
+    private val scope: CoroutineScope,
+    private val lane: LaneSteps,
+    private val upload: suspend (PreparedPhoto, SessionSnapshot) -> ClientResult<MediaAsset>,
+    private val photo: () -> PhotoDraft?,
+    private val setPhoto: (PhotoDraft) -> Unit,
+) {
+    private var job: Job? = null
+    private var token = 0L
+    private var bytes: PhotoBytes? = null
+    private var beforePick: PhotoDraft = PhotoDraft.Keep
+
+    /** A newly picked photo: prepared and uploaded at once. */
+    fun pick(picked: PhotoBytes, snapshot: SessionSnapshot) {
+        val current = photo() ?: return
+        if (current !is PhotoDraft.Picked || current.status == PhotoUploadStatus.READY) beforePick = current
+        bytes = picked
+        start(snapshot)
+    }
+
+    /** After a FAILED photo: a fresh upload of the same picked bytes. */
+    fun retry(snapshot: SessionSnapshot) {
+        val current = photo() as? PhotoDraft.Picked ?: return
+        if (current.status == PhotoUploadStatus.FAILED && bytes != null) start(snapshot)
+    }
+
+    /** Back to the photo before the last pick (its upload, if any, is dropped). */
+    fun revert() {
+        if (photo() !is PhotoDraft.Picked) return
+        drop()
+        setPhoto(beforePick)
+        beforePick = PhotoDraft.Keep
+    }
+
+    /** Stops the upload of the current pick; its answer is dropped. */
+    fun drop() {
+        job?.cancel(); job = null
+        bytes = null
+        token++
+    }
+
+    /** [drop], and the next pick starts from [PhotoDraft.Keep]. */
+    fun reset() {
+        drop()
+        beforePick = PhotoDraft.Keep
+    }
+
+    /** Waits for a photo still being prepared or uploaded (its job ends after it published its status). */
+    suspend fun awaitUpload() {
+        job?.join()
+    }
+
+    private fun start(snapshot: SessionSnapshot) {
+        val picked = bytes ?: return
+        job?.cancel()
+        val mine = ++token
+        if (photo() != null) setPhoto(PhotoDraft.Picked(mine, PhotoUploadStatus.PREPARING, null, null))
+        job = scope.launch {
+            val prepared = when (val r = lane.step { JpegPhoto.prepare(picked.bytes) }) {
+                is ClientResult.Failure -> {
+                    lane.commit(snapshot) { publish(mine, PhotoDraft.Picked(mine, PhotoUploadStatus.FAILED, null, r.error)) }
+                    return@launch
+                }
+                is ClientResult.Success -> r.value
+            }
+            lane.commit(snapshot) { publish(mine, PhotoDraft.Picked(mine, PhotoUploadStatus.UPLOADING, null, null)) }
+            val result = lane.step { upload(prepared, snapshot) }
+            lane.commit(snapshot) {
+                publish(mine, when (result) {
+                    is ClientResult.Success -> PhotoDraft.Picked(mine, PhotoUploadStatus.READY, result.value.id, null)
+                    is ClientResult.Failure -> PhotoDraft.Picked(mine, PhotoUploadStatus.FAILED, null, result.error)
+                })
+            }
+        }
+    }
+
+    /** Publishes [next] only while the draft still shows this pick ([mine]). */
+    private fun publish(mine: Long, next: PhotoDraft.Picked) {
+        if ((photo() as? PhotoDraft.Picked)?.token != mine) return
+        setPhoto(next)
+    }
+}
+
+/**
+ * The owner's lane rules, shared by the C8 presenters' helpers: [step] runs repository work off the lane
+ * (a stray cancellation while active becomes UNAVAILABLE with the owner's code); [commit] publishes on the
+ * lane inside the session gate of `snapshot`, only while the calling job is active.
+ */
+internal interface LaneSteps {
+    suspend fun <T> step(call: suspend () -> ClientResult<T>): ClientResult<T>
+    suspend fun commit(snapshot: SessionSnapshot, publish: () -> Unit)
+}

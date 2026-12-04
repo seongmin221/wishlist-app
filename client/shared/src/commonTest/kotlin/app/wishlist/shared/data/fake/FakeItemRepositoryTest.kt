@@ -171,10 +171,11 @@ class FakeItemRepositoryTest {
         )
         // An edit to another purpose also fills its display fields; clearing leaves none.
         val current = f.repository.get(commute.id).successValue()
-        val moved = f.controls.edit(commute.id, current.version, ItemPatch(purposeId = Patch.Set(seeds.carrierId))).successValue()
+        val moved = f.controls.edit(commute.id, current.version, ItemEdit(purposeId = Change.Set(seeds.carrierId))).successValue()
         assertEquals(ItemPurpose(seeds.carrierId, ValueSource.USER, "여행 캐리어", "MUSTARD", "PLANE"), moved.purpose)
-        val cleared = f.controls.edit(commute.id, moved.version, ItemPatch(purposeId = Patch.Set(null))).successValue()
-        assertEquals(ItemPurpose(null, ValueSource.UNASSIGNED), cleared.purpose)
+        // B7: clearing records "no purpose" as the user's choice.
+        val cleared = f.controls.edit(commute.id, moved.version, ItemEdit(purposeId = Change.Clear)).successValue()
+        assertEquals(ItemPurpose(null, ValueSource.USER), cleared.purpose)
     }
     @Test fun scheduler_advancement_never_auto_completes_analysis() = runTest {
         val f = FakeFixture(); f.login(); val item = f.create()

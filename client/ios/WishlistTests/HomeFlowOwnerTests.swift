@@ -4,7 +4,7 @@ import XCTest
 @testable import Wishlist
 
 /// The continuous-processing screen's owner over the debug Fake (seeds: 분류·목적 확인 3, 정보 보완 3):
-/// one start per entry, temporary passes up to the summary, 처음부터 다시 보기, the route policy, the
+/// one start per entry, skips up to the summary, 처음부터 다시 보기, the route policy, the
 /// entry-owner lifetime, and the foreground gate (only while the flow is the visible top screen).
 final class HomeFlowOwnerTests: XCTestCase {
     @MainActor
@@ -24,7 +24,7 @@ final class HomeFlowOwnerTests: XCTestCase {
     }
 
     @MainActor
-    func testPassesReachTheSummaryAndRestartStartsOver() async throws {
+    func testSkipsReachTheSummaryAndRestartStartsOver() async throws {
         let runtime = await SharedTestRuntime.readyDebug()
         defer { runtime.close() }
         let owner = HomeFlowOwner(presenter: runtime.homeFlowPresenter())
@@ -35,11 +35,14 @@ final class HomeFlowOwnerTests: XCTestCase {
         XCTAssertEqual(owner.state.group, .informationCompletion)
         for expected in 1...3 {
             let id = owner.state.current?.item.id
-            owner.pass()
+            owner.skip()
             await SharedTestRuntime.eventually { owner.state.passed == expected && owner.state.current?.item.id != id }
         }
         await SharedTestRuntime.eventually { owner.state.phase == .done }
         XCTAssertEqual(owner.state.passed, 3)
+        // C8: the fill summary counts the skips apart from saves.
+        XCTAssertEqual(owner.state.skipped, 3)
+        XCTAssertEqual(owner.state.saved, 0)
 
         owner.restart()
         await SharedTestRuntime.eventually { owner.state.phase == .active && owner.state.passed == 0 }

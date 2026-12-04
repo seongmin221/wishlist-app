@@ -193,6 +193,7 @@ internal fun wireItem(item: WishlistItem): JsonObject = buildJsonObject {
         put("currency", item.product.currency); put("brand", item.product.brand); put("merchant", item.product.merchant)
         time("metadataCheckedAt", item.product.metadataCheckedAt)
         put("nameSource", item.product.nameSource?.name); put("imageSource", item.product.imageSource?.name)
+        put("imageMediaId", item.product.imageMediaId)
     })
     put("category", buildJsonObject {
         put("id", item.category.id); put("source", item.category.source?.name); put("missingReason", item.category.missingReason?.name)
@@ -207,4 +208,12 @@ internal fun wireItem(item: WishlistItem): JsonObject = buildJsonObject {
     time("createdAt", item.createdAt); time("updatedAt", item.updatedAt); time("manualCompletionAt", item.manualCompletionAt)
     put("allowedActions", JsonArray(item.allowedActions.map { JsonPrimitive(it.name) }))
     time("clientCreatedAt", item.clientCreatedAt)
+    // Single-item responses only (B7): list and home cards never carry the key.
+    item.deletionImpact?.let { impact ->
+        put("deletionImpact", buildJsonObject {
+            put("purpose", impact.purpose?.let { p ->
+                buildJsonObject { put("id", p.id); put("name", p.name); put("candidateCount", p.candidateCount); put("remainingCount", p.remainingCount) }
+            } ?: JsonNull)
+        })
+    }
 }

@@ -33,10 +33,22 @@ internal suspend fun <T> AuthenticatedTransport.call(
     apiId: ApiId,
     parse: (String) -> ClientResult<T>,
     build: HttpRequestBuilder.() -> Unit,
+): ClientResult<T> = callFor(session, session.state.value, apiId, parse, build)
+
+/**
+ * [call] for an explicit [snapshot] (a command made earlier, or one multi-page read): a snapshot
+ * that is no longer current is SESSION_CHANGED before anything is sent.
+ */
+internal suspend fun <T> AuthenticatedTransport.callFor(
+    session: AuthSession,
+    snapshot: SessionSnapshot,
+    apiId: ApiId,
+    parse: (String) -> ClientResult<T>,
+    build: HttpRequestBuilder.() -> Unit,
 ): ClientResult<T> {
-    val snapshot: SessionSnapshot = session.state.value
-    if (snapshot.accountId == null) return ClientResult.Failure(ClientError(ErrorKind.UNAUTHENTICATED))
     val changed = ClientResult.Failure(ClientError(ErrorKind.SESSION_CHANGED))
+    if (session.state.value != snapshot) return changed
+    if (snapshot.accountId == null) return ClientResult.Failure(ClientError(ErrorKind.UNAUTHENTICATED))
     val response = when (val sent = execute(snapshot, apiId, build)) {
         is ClientResult.Failure -> return if (session.state.value != snapshot) changed else sent
         is ClientResult.Success -> sent.value

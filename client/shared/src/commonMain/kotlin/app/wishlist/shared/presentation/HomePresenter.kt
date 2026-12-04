@@ -17,7 +17,10 @@ import app.wishlist.shared.repository.HomeRepository
 import app.wishlist.shared.submission.SubmissionView
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
+import app.wishlist.shared.core.ItemChange
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
@@ -54,6 +57,9 @@ private data class SummarySlot(
  * the home has appeared, on [foreground], [refresh]/[refreshNow] (after their coordinator run),
  * [retry] and when [refreshes] advances. Single-flight: a trigger while one runs schedules one
  * more run. Never on a timer; [tick] only recomputes times.
+ *
+ * C8: a burst of saved item changes of this session ([itemChanges]) re-reads HOME-01 once after the home
+ * has appeared (through the same single-flight run).
  */
 class HomePresenter internal constructor(
     private val auth: AuthFacade,
@@ -65,6 +71,7 @@ class HomePresenter internal constructor(
     private val clock: Clock,
     private val utcOffsetSeconds: (Instant) -> Int,
     dispatcher: CoroutineDispatcher,
+    itemChanges: Flow<ItemChange> = emptyFlow(),
 ) : SessionLane(session, dispatcher) {
     private val refreshing = MutableStateFlow(false)
     private val recompute = MutableStateFlow(0)
@@ -78,6 +85,7 @@ class HomePresenter internal constructor(
     private var summaryJob: Job? = null
     private var summaryCall: Job? = null
     private var again = false
+    private val changeReread = ChangeReread(scope) { if (started) fetch()?.join() }
 
     /** Read-only and thread-safe; platform owners collect it and render on the main thread. */
     val state: StateFlow<HomeState> = mutableState.asStateFlow()
@@ -91,6 +99,7 @@ class HomePresenter internal constructor(
                 compose(restored, account, current, busy, slot)
             }.collect { mutableState.value = it }
         }
+        scope.launch { itemChanges.collect { if (it.snapshot == observed && started) changeReread.request() } }
         scope.launch {
             refreshes.collect { run ->
                 intent {
@@ -165,6 +174,7 @@ class HomePresenter internal constructor(
     }
 
     override fun onSessionChanged(current: SessionSnapshot) {
+        changeReread.cancel()
         summaryJob?.cancel(); summaryJob = null
         summaryCall?.cancel(); summaryCall = null
         again = false

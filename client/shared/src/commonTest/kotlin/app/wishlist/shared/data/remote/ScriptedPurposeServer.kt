@@ -14,6 +14,15 @@ internal class ScriptedPurposeServer(private val store: FakeStore) {
         val path = request.url.encodedPath
         val body = if (request.method == HttpMethod.Post || request.method == HttpMethod.Patch) Json.parseToJsonElement(request.bodyText()).jsonObject else null
         when {
+            path == "/v1/purposes" && request.method == HttpMethod.Get && request.url.parameters["projection"] == "SELECT" ->
+                // Every Fake owner has at most 30 purposes: one page (limit 30) holds them all.
+                answer(store.purposeOptions()) { options -> buildJsonObject {
+                    put("projection", "SELECT"); put("nextCursor", JsonNull); put("activeCount", options.size); put("purposeLimit", 30)
+                    put("archiveSummary", buildJsonObject { put("count", 0); put("recentTitles", JsonArray(emptyList())) })
+                    put("purposes", JsonArray(options.map { o -> buildJsonObject {
+                        put("id", o.id); put("name", o.name); put("colorKey", o.colorKey.uppercase()); put("iconKey", o.iconKey.uppercase()); put("version", o.version)
+                    } }))
+                } }
             path == "/v1/purposes" && request.method == HttpMethod.Get -> answer(store.purposeSummary()) { catalog(it) }
             path == "/v1/purposes" && request.method == HttpMethod.Post -> {
                 val b = body!!

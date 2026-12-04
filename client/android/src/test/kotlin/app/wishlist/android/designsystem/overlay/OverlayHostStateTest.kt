@@ -51,6 +51,26 @@ class OverlayHostStateTest {
         assertEquals(1, dismissed)
     }
 
+    @Test fun aBusyDialogIgnoresBackButItsOwnerCanStillCloseIt() {
+        val s = OverlayHostState()
+        var busy = true
+        var dismissed = 0
+        val mine = spec.copy(dismissBlocked = { busy }, onDismissed = { dismissed++ })
+        s.showDialog(mine)
+        s.settleOpen()
+        assertFalse(s.userDismiss()) // system back while the command runs
+        assertEquals(OverlayPhase.Open, s.entries.single().phase)
+        busy = false
+        assertTrue(s.userDismiss())
+        s.settleClose()
+        assertEquals(1, dismissed)
+        // The owner closing it (the command ended) is never blocked.
+        busy = true
+        s.showDialog(mine)
+        s.settleOpen()
+        assertTrue(s.dismissDialog(mine))
+    }
+
     @Test fun dismissDuringOpenIsIgnored() {
         val s = OverlayHostState()
         s.showSheet {}

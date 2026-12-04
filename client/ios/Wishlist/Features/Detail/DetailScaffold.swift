@@ -69,6 +69,8 @@ struct DetailScaffold<Content: View, More: View>: View {
     var originalUrl: String?
     var notice: BriefNotice?
     var refresh: (() async -> Void)?
+    /// C8 edit: the 취소 · 저장 bar drawn in the bottom bar's place (instead of "원본 보기").
+    var bottomBar: AnyView?
     @ViewBuilder var more: () -> More
     @ViewBuilder var content: () -> Content
 
@@ -84,7 +86,7 @@ struct DetailScaffold<Content: View, More: View>: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, DetailLayout.contentTop)
-                .padding(.bottom, originalUrl != nil ? DetailLayout.bottomWithBar : DetailLayout.bottomWithoutBar)
+                .padding(.bottom, originalUrl != nil || bottomBar != nil ? DetailLayout.bottomWithBar : DetailLayout.bottomWithoutBar)
             }
             .ignoresSafeArea(.container, edges: .bottom)
             .modifier(DetailRefreshable(refresh: refresh))
@@ -97,7 +99,9 @@ struct DetailScaffold<Content: View, More: View>: View {
             }
             DetailNoticeLine(notice: notice)
                 .padding(.top, DetailLayout.noticeTop)
-            if let originalUrl {
+            if let bottomBar {
+                DetailBottomBar { bottomBar }
+            } else if let originalUrl {
                 OriginalBar(url: originalUrl)
             }
         }
@@ -113,6 +117,23 @@ private struct DetailRefreshable: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// 하단 고정 바 틀(위 12·좌우 20, 화면 아래 끝에서 36 위, 바탕색).
+struct DetailBottomBar<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+
+    @Environment(\.wlColors) private var c
+
+    var body: some View {
+        content()
+            .padding(.horizontal, WishlistTokens.Space.screenMargin)
+            .padding(.top, DetailLayout.barTop)
+            .padding(.bottom, DetailLayout.barBottom)
+            .background(c.background)
+            .frame(maxHeight: .infinity, alignment: .bottom)
+            .ignoresSafeArea(.container, edges: .bottom)
     }
 }
 

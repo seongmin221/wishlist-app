@@ -19,6 +19,8 @@ data class PurposeSummary(
     val colorKey: String, val iconKey: String, val version: Int, val candidateCount: Int,
     val activity: PurposeActivity, val previews: List<PurposePreview>,
 )
+/** PUR-01 SELECT row (purpose picker sheet); [colorKey]/[iconKey] are UI keys like [PurposeSummary]'s. */
+data class PurposeOption(val id: String, val name: String, val colorKey: String, val iconKey: String, val version: Int)
 data class PurposeCatalog(val purposes: List<PurposeSummary>, val activeCount: Int, val purposeLimit: Int, val archiveSummary: ArchiveSummary)
 data class PurposeCommand(
     val name: String,

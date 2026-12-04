@@ -10,6 +10,7 @@ import app.wishlist.shared.core.ClientResult
 import app.wishlist.shared.core.Clock
 import app.wishlist.shared.core.ErrorKind
 import app.wishlist.shared.core.IdGenerator
+import app.wishlist.shared.core.ItemChanges
 import app.wishlist.shared.core.MutableAuthSession
 import app.wishlist.shared.core.RuntimeDispatchers
 import app.wishlist.shared.data.fake.BoardSeeds
@@ -27,6 +28,11 @@ import app.wishlist.shared.repository.CreateItemRepository
 import app.wishlist.shared.repository.GetItemRepository
 import app.wishlist.shared.repository.LocalStore
 import app.wishlist.shared.repository.SnapshotCreateItemRepository
+import app.wishlist.shared.repository.ItemMutationRepository
+import app.wishlist.shared.repository.SnapshotItemMutationRepository
+import app.wishlist.shared.repository.MediaObjectStore
+import app.wishlist.shared.repository.SnapshotMediaRepository
+import app.wishlist.shared.domain.PhotoUploader
 import app.wishlist.shared.submission.SubmissionCoordinator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -184,6 +190,31 @@ class SharedRuntime internal constructor(
     fun homeRepository(): app.wishlist.shared.repository.HomeRepository =
         GatedHomeRepository(ready, resolveOr<app.wishlist.shared.repository.HomeRepository>(UnavailableHomeRepository) { get() })
 
+    /**
+     * ITEM-04~08 facade: each command's bound backend, wrapped once by the decorator that writes the
+     * result to the item cache and publishes it on this runtime's change bus ([itemChanges]).
+     */
+    fun itemMutationRepository(): ItemMutationRepository = gatedItemMutations()
+
+    /** The same facade with the Kotlin-internal snapshot-bound commands (C8 presenters). */
+    internal fun gatedItemMutations(): SnapshotItemMutationRepository =
+        GatedItemMutationRepository(ready, resolveOr<SnapshotItemMutationRepository>(UnavailableItemMutationRepository) { get() })
+
+    /** MEDIA-01/02 for one snapshot, each call on its bound backend, behind the ready gate (C8 presenters). */
+    internal fun gatedMedia(): SnapshotMediaRepository =
+        GatedMediaRepository(ready, resolveOr<SnapshotMediaRepository>(UnavailableMediaRepository) { get(MEDIA_DELEGATE) })
+
+    /**
+     * A photo uploader (B6 retry rules) over [gatedMedia] and the signed-PUT store that matches the
+     * MEDIA-01 binding. Backoffs use [delay] (the coroutine delay by default).
+     */
+    internal fun photoUploader(delay: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) }): PhotoUploader =
+        PhotoUploader(gatedMedia(), resolveOr<MediaObjectStore>(UnavailableMediaObjectStore) { get() }, env.ids, delay,
+            currentSession = { session.state.value })
+
+    /** This runtime's item change bus (one per graph; an inert one after close). */
+    internal fun itemChanges(): ItemChanges = guard.use { koin.get<ItemChanges>() } ?: ItemChanges()
+
     /** Debug seed catalog (DEBUG); UNAVAILABLE in RELEASE. Not a CAT/PUR/ITEM-02 wire backend. */
     fun catalogRepository(): CatalogRepository =
         GatedCatalogRepository(ready, resolveOr<CatalogRepository>(UnavailableCatalogRepository) { get() })
@@ -226,18 +257,25 @@ class SharedRuntime internal constructor(
     fun submissions(): SubmissionCoordinator = coordinator
 
     /**
-     * A new item detail Presenter over the gated ITEM-03 facade and this runtime's one [session].
-     * Repository work runs on the runtime's background (I/O) dispatcher, never on the caller's UI
-     * thread. Each successful load asks [submissions] to republish its view, so the home list picks up
-     * the refreshed cache. The platform owner that requested it calls [ItemDetailPresenter.close].
+     * A new item detail Presenter over the gated ITEM-03 facade and this runtime's one [session], with the
+     * gated ITEM-04~07 commands (cache + change bus decorator), the photo uploader (MEDIA-01/02 and the
+     * signed PUT) and the runtime IDs for reanalysis keys. Repository work runs on the runtime's background
+     * (I/O) dispatcher, never on the caller's UI thread. Each successful load or command asks [submissions]
+     * to republish its view, so the home list picks up the refreshed cache. The platform owner that
+     * requested it calls [ItemDetailPresenter.close].
      */
-    fun itemDetailPresenter(): ItemDetailPresenter =
-        ItemDetailPresenter(
+    fun itemDetailPresenter(): ItemDetailPresenter {
+        val uploader = photoUploader()
+        return ItemDetailPresenter(
             repository = detailRepository(),
             session = session,
             dispatcher = env.dispatchers.io,
             onLoaded = { submissions().requestViewPublish() },
+            mutations = gatedItemMutations(),
+            uploadPhoto = { photo, snapshot -> uploader.upload(photo, snapshot) },
+            ids = env.ids,
         )
+    }
 
     /**
      * The detail's ITEM-03 facade. DEBUG with the Fake ITEM-03 first advances the fake analysis (as the
@@ -281,14 +319,31 @@ class SharedRuntime internal constructor(
             clock = env.clock,
             utcOffsetSeconds = env.platform.utcOffsetSeconds,
             dispatcher = env.dispatchers.io,
+            itemChanges = itemChanges().events,
         )
     }
 
     /**
      * A new continuous-processing Presenter (분류·목적 확인 / 정보 보완) over HOME-02 ([homeRepository])
-     * and this runtime's [session]; one per flow screen. The platform owner calls [HomeFlowPresenter.close].
+     * and this runtime's [session], with ITEM-03 for 409 re-reads, the gated ITEM-04/06/07/08 commands
+     * (cache + change bus decorator, so the home summary and lists follow), the photo uploader and the
+     * runtime IDs for reanalysis keys; one per flow screen. ITEM-08 decisions run in the runtime's scope, so a
+     * throw just before the screen closes still reaches the server. The platform owner calls [HomeFlowPresenter.close].
      */
-    fun homeFlowPresenter(): HomeFlowPresenter = HomeFlowPresenter(homeRepository(), session, env.dispatchers.io)
+    fun homeFlowPresenter(): HomeFlowPresenter {
+        val uploader = photoUploader()
+        return HomeFlowPresenter(
+            home = homeRepository(),
+            session = session,
+            dispatcher = env.dispatchers.io,
+            items = getItemRepository(),
+            mutations = gatedItemMutations(),
+            uploadPhoto = { photo, snapshot -> uploader.upload(photo, snapshot) },
+            ids = env.ids,
+            // Optimistic decisions outlive the flow screen; the runtime's close cancels them.
+            decisions = scope,
+        )
+    }
 
     /**
      * A new local (not yet sent) link detail Presenter over the one [submissions] coordinator's view,
@@ -311,10 +366,11 @@ class SharedRuntime internal constructor(
     }
 
     fun purposeHomePresenter(): app.wishlist.shared.presentation.PurposeHomePresenter =
-        app.wishlist.shared.presentation.PurposeHomePresenter(purposeRepository(), session, env.dispatchers.io)
+        app.wishlist.shared.presentation.PurposeHomePresenter(purposeRepository(), session, env.dispatchers.io, itemChanges().events)
 
     fun purposeDetailPresenter(): app.wishlist.shared.presentation.PurposeDetailPresenter =
-        app.wishlist.shared.presentation.PurposeDetailPresenter(purposeRepository(), itemListRepository(), session, env.dispatchers.io)
+        app.wishlist.shared.presentation.PurposeDetailPresenter(purposeRepository(), itemListRepository(), session, env.dispatchers.io,
+            itemChanges().events)
 
     fun purposeFormPresenter(): app.wishlist.shared.presentation.PurposeFormPresenter =
         app.wishlist.shared.presentation.PurposeFormPresenter(purposeRepository(), env.ids, session, env.dispatchers.io)
@@ -325,11 +381,16 @@ class SharedRuntime internal constructor(
 
     /** C5 one category's item list (CAT-01/02 header, ITEM-02 pages with the card cache); the owner calls close. */
     fun categoryListPresenter(): app.wishlist.shared.presentation.CategoryListPresenter =
-        app.wishlist.shared.presentation.CategoryListPresenter(categoryRepository(), itemListRepository(), session, env.dispatchers.io)
+        app.wishlist.shared.presentation.CategoryListPresenter(categoryRepository(), itemListRepository(), session, env.dispatchers.io,
+            itemChanges().events)
 
     /** C5 custom category create/edit form (CAT-01 SELECT, CAT-02~04; idempotency keys from the runtime IDs). */
     fun categoryFormPresenter(): app.wishlist.shared.presentation.CategoryFormPresenter =
         app.wishlist.shared.presentation.CategoryFormPresenter(categoryRepository(), env.ids, session, env.dispatchers.io)
+
+    /** C8 purpose sheet (PUR-01 SELECT) for the edit draft; the in-sheet create form is [purposeFormPresenter]. */
+    fun purposePickerPresenter(): app.wishlist.shared.presentation.PurposePickerPresenter =
+        app.wishlist.shared.presentation.PurposePickerPresenter(purposeRepository(), session, env.dispatchers.io)
 
     /** C5 category picker sheet (CAT-01 SELECT); C8 hands its pick to the edit draft. */
     fun categoryPickerPresenter(): app.wishlist.shared.presentation.CategoryPickerPresenter =
@@ -392,6 +453,20 @@ class SharedRuntime internal constructor(
         ApiId.PUR_01, ApiId.PUR_02, ApiId.PUR_03, ApiId.PUR_04 -> {
             val routed = koin.get<app.wishlist.shared.repository.PurposeRepository>() as RoutedPurposeRepository
             backendOf(when (apiId) { ApiId.PUR_01 -> routed.summary; ApiId.PUR_02 -> routed.create; ApiId.PUR_03 -> routed.detail; else -> routed.update })
+        }
+        ApiId.ITEM_04, ApiId.ITEM_05, ApiId.ITEM_06, ApiId.ITEM_07, ApiId.ITEM_08 -> {
+            val routed = koin.get<SnapshotItemMutationRepository>(ITEM_MUTATION_DELEGATE) as RoutedItemMutationRepository
+            backendOf(when (apiId) {
+                ApiId.ITEM_04 -> routed.edit
+                ApiId.ITEM_05 -> routed.delete
+                ApiId.ITEM_06 -> routed.reanalyze
+                ApiId.ITEM_07 -> routed.complete
+                else -> routed.review
+            })
+        }
+        ApiId.MEDIA_01, ApiId.MEDIA_02 -> {
+            val routed = koin.get<SnapshotMediaRepository>(MEDIA_DELEGATE) as RoutedMediaRepository
+            backendOf(if (apiId == ApiId.MEDIA_01) routed.intent else routed.completion)
         }
         ApiId.HOME_01, ApiId.HOME_02 -> {
             val routed = koin.get<app.wishlist.shared.repository.HomeRepository>(HOME_DELEGATE) as RoutedHomeRepository

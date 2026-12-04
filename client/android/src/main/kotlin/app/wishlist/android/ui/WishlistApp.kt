@@ -46,6 +46,7 @@ internal fun WishlistApp(account: AccountPresenterOwner, home: HomePresenterOwne
         val navigator = rememberWLNavigator(AppRouteCodec)
         val overlay = rememberOverlayHostState()
         val photoHandoff = remember { AppPhotoHandoff() }
+        LaunchedEffect(navigator) { app.wishlist.android.di.VariantStartup.onNavigator(navigator) }
         LaunchedEffect(account, navigator, entryStores, overlay) {
             var previous: String? = null
             account.state.map { it.account?.accountId }.distinctUntilChanged().collect { next ->

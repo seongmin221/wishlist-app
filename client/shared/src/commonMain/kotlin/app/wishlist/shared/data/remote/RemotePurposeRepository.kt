@@ -15,6 +15,34 @@ internal class RemotePurposeRepository(private val session: AuthSession, private
         url("/v1/purposes")
         parameter("projection", "SUMMARY")
     }
+    /**
+     * PUR-01 SELECT, `limit=30` (the active maximum, so normally one page), following `nextCursor` to
+     * the end for the one snapshot of the first request. A cursor that repeats, or more pages than
+     * the 30-purpose limit can need, is INVALID_RESPONSE rather than an endless read.
+     */
+    override suspend fun options(): ClientResult<List<PurposeOption>> {
+        val snapshot = session.state.value
+        val options = mutableListOf<PurposeOption>()
+        val seen = mutableSetOf<String>()
+        var cursor: String? = null
+        repeat(MAX_SELECT_PAGES) {
+            val page = when (val read = transport.callFor(session, snapshot, ApiId.PUR_01, ::parsePurposeOptionPage) {
+                method = HttpMethod.Get
+                url("/v1/purposes")
+                parameter("projection", "SELECT")
+                parameter("limit", SELECT_LIMIT)
+                cursor?.let { parameter("cursor", it) }
+            }) {
+                is ClientResult.Failure -> return read
+                is ClientResult.Success -> read.value
+            }
+            options += page.options
+            val next = page.nextCursor ?: return ClientResult.Success(options)
+            if (!seen.add(next)) return ClientResult.Failure(ClientError(ErrorKind.INVALID_RESPONSE))
+            cursor = next
+        }
+        return ClientResult.Failure(ClientError(ErrorKind.INVALID_RESPONSE))
+    }
     override suspend fun detail(id: String): ClientResult<PurposeDetail> = transport.call(session, ApiId.PUR_03, ::parsePurposeDetail) {
         method = HttpMethod.Get
         url("/v1/purposes/${id.encodeURLPathPart()}")
@@ -42,6 +70,10 @@ internal class RemotePurposeRepository(private val session: AuthSession, private
             url("/v1/purposes/${id.encodeURLPathPart()}")
             setBody(TextContent(body, ContentType.Application.Json))
         }
+    }
+    private companion object {
+        const val SELECT_LIMIT = 30
+        const val MAX_SELECT_PAGES = 30
     }
     private fun invalid(fields: Set<String>) = ClientResult.Failure(ClientError(ErrorKind.VALIDATION, "INVALID_PURPOSE_INPUT", fields = fields))
 }

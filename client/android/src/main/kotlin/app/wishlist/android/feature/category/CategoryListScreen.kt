@@ -308,7 +308,7 @@ internal fun CategoryGrid(
                             ratio = ratio,
                             meta = cardMetaLine(item, now, ::deviceUtcOffsetSeconds),
                             unconfirmed = isUnconfirmed(item),
-                            photoRequest = url?.let { remember(it, columnPx) { book.request(it, columnPx) } },
+                            photoRequest = url?.let { remember(it, columnPx, item.product.imageKey) { book.request(it, columnPx, item.product.imageKey) } },
                             onClick = { photo -> onOpen(item, photo) },
                             merchantMeta = merchantMeta,
                             title = cardTitle(item) ?: item.product.name.orEmpty(),

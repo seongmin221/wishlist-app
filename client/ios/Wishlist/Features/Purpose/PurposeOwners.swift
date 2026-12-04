@@ -7,10 +7,13 @@ struct PurposeFactories {
     let home: () -> PurposeHomePresenter
     let detail: () -> PurposeDetailPresenter
     let form: () -> PurposeFormPresenter
+    /// C8 purpose sheet (FProductPurposeSheet).
+    let picker: () -> PurposePickerPresenter
     init(runtime: SharedRuntime) {
         home = { runtime.purposeHomePresenter() }
         detail = { runtime.purposeDetailPresenter() }
         form = { runtime.purposeFormPresenter() }
+        picker = { runtime.purposePickerPresenter() }
     }
 }
 

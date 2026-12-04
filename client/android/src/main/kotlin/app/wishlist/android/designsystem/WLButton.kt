@@ -77,13 +77,16 @@ fun WLButtonPair(
     onCancel: () -> Unit,
     onPrimary: () -> Unit,
     modifier: Modifier = Modifier,
+    cancelEnabled: Boolean = true,
+    primaryEnabled: Boolean = true,
+    primaryLoading: Boolean = false,
 ) {
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(WishlistTokens.Space.s12),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        WLButton(cancelText, WLButtonKind.Secondary, onCancel, Modifier.weight(1f))
-        WLButton(primaryText, primaryKind, onPrimary, Modifier.weight(1.4f))
+        WLButton(cancelText, WLButtonKind.Secondary, onCancel, Modifier.weight(1f), enabled = cancelEnabled)
+        WLButton(primaryText, primaryKind, onPrimary, Modifier.weight(1.4f), enabled = primaryEnabled, loading = primaryLoading)
     }
 }

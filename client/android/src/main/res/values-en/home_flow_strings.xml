@@ -15,11 +15,10 @@
     <string name="home_refresh_failed">Couldn\'t refresh</string>
     <string name="home_purposes">Comparing</string>
     <string name="home_purposes_all">All purposes</string>
-    <!-- FHomeReviewFlow / FHomeFillFlow (C7: passes only, nothing saved) -->
+    <!-- FHomeReviewFlow / FHomeFillFlow (C7 queue, C8 saving) -->
     <string name="flow_close">Close</string>
     <string name="flow_position">%1$d / %2$d</string>
     <string name="flow_review_hint">Swipe right to confirm, left to hold</string>
-    <string name="flow_review_not_saved">Saving confirm and hold comes in the next step</string>
     <string name="flow_review_hold">Hold</string>
     <string name="flow_review_confirm">Confirm</string>
     <string name="flow_review_category">Category</string>
@@ -30,9 +29,9 @@
     <string name="flow_ai_category">AI chose the category</string>
     <string name="flow_ai_purpose">AI linked the purpose</string>
     <string name="flow_review_done">All reviewed</string>
-    <string name="flow_review_summary">Passed %1$d</string>
+    <string name="flow_review_summary">Confirmed %1$d · On hold %2$d</string>
     <string name="flow_fill_done">All filled in</string>
-    <string name="flow_fill_summary">Skipped %1$d</string>
+    <string name="flow_fill_summary">Saved %1$d · Skipped %2$d</string>
     <string name="flow_home">Go home</string>
     <string name="flow_restart">Start over</string>
     <string name="flow_fill_reason_info">Couldn\'t get the product information</string>
@@ -49,5 +48,11 @@
     <string name="flow_fill_category_choose">Choose category</string>
     <string name="flow_fill_skip">Skip</string>
     <string name="flow_fill_save_next">Save and next</string>
-    <string name="flow_fill_not_saved">Saving comes in the next step</string>
+    <string name="flow_fill_summary_reanalyzed">Saved %1$d · Skipped %2$d · Analyzing again %3$d</string>
+    <string name="flow_saving_last">Saving your last decisions</string>
+    <string name="flow_notice_returned">Couldn\'t save, so this item is back</string>
+    <string name="flow_notice_changed">Changes made elsewhere were loaded. Check them and decide again</string>
+    <string name="flow_notice_reanalyze_failed">Couldn\'t start the analysis again</string>
+    <string name="flow_fill_photo_change">Change photo</string>
+    <string name="flow_in_progress">In progress</string>
 </resources>

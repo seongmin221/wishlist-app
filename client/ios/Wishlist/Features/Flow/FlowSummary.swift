@@ -112,14 +112,23 @@ struct FlowSummary: View {
 }
 
 /// Before the first card: a spinner, or the first read's error with retry (the Presenter's ERROR phase).
+/// C8: after the last throw while its decisions still save, the spinner says so ("마지막 결정을 저장하고 있어요").
 struct FlowStatus: View {
     let state: HomeFlowState
     let retry: () -> Void
 
+    @Environment(\.wlColors) private var c
+
     var body: some View {
-        VStack {
+        VStack(spacing: WishlistTokens.Space.s12) {
             if state.phase == .error, let error = state.error {
                 DetailStatusBlock(message: DetailLine(DetailText.errorKey(error)).resolve(), buttonText: String(localized: "detail.retry"), action: retry)
+            } else if FlowSaveText.savingLastDecisions(phase: state.phase, hasCurrent: state.current != nil, passed: state.passed) {
+                VStack(spacing: WishlistTokens.Space.s12) {
+                    ProgressView()
+                    WLText(String(localized: "flow.saving.last"), WLTextStyle.body.resized(15), color: c.textSecondary, alignment: .center)
+                }
+                .accessibilityElement(children: .combine)
             } else {
                 ProgressView()
             }

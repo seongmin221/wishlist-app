@@ -11,9 +11,13 @@ import app.wishlist.shared.repository.CategoryRepository
 import app.wishlist.shared.repository.ItemListRepository
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
+import app.wishlist.shared.core.ItemChange
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 /** What the chip already knew; draws the header before any request (and after a process restore). */
 data class CategoryListHint(
@@ -70,12 +74,18 @@ data class CategoryListState(
  * [refreshHeader] (header only: items, cursor and laid-out cards stay), [applyEdited] (the CAT-04
  * answer's name right away, then [refreshHeader]), [retry] (only what failed).
  * A session change cancels everything and resets (the shell closes this account-scoped screen).
+ *
+ * C8 [itemChanges] (saved changes of this session's items): the held cards are patched in memory
+ * ([ItemWindow.patch]: replaced, removed when they left this category, inserted only inside the window)
+ * and, when membership may have changed (a delete, a held card that left, a member card not held), the
+ * header is re-read quietly once per burst ([ChangeReread]); the list itself is not re-read.
  */
 class CategoryListPresenter internal constructor(
     private val categories: CategoryRepository,
     private val items: ItemListRepository,
     session: AuthSession,
     dispatcher: CoroutineDispatcher,
+    itemChanges: Flow<ItemChange> = emptyFlow(),
 ) : SessionLane(session, dispatcher) {
     private val mutableState = MutableStateFlow(CategoryListState.Initial)
     val state: StateFlow<CategoryListState> = mutableState.asStateFlow()
@@ -90,6 +100,17 @@ class CategoryListPresenter internal constructor(
     private var pageJob: Job? = null
     private var moreJob: Job? = null
     private var newerJob: Job? = null
+    private val headerReread = ChangeReread(scope) {
+        headerJob?.join()
+        if (hint != null && !mutableState.value.gone) {
+            fetchHeader(userRefresh = false, quiet = true)
+            headerJob?.join()
+        }
+    }
+
+    init {
+        scope.launch { itemChanges.collect { onItemChange(it) } }
+    }
 
     fun load(hint: CategoryListHint) {
         intent {
@@ -223,7 +244,31 @@ class CategoryListPresenter internal constructor(
         fetchItems(anchorItemId, restore = true)
     }
 
+    private fun onItemChange(change: ItemChange) {
+        if (change.snapshot != observed) return
+        val categoryId = hint?.categoryId ?: return
+        if (mutableState.value.gone || window == ItemWindow.Empty) return
+        // The header count can only move when membership may have changed: a delete, a held card that
+        // left, or a member card that is not held (it joined, inside or outside the window).
+        val countMayChange = when (change) {
+            is ItemChange.Updated -> {
+                val item = change.item
+                val member = item.lifecycleStatus == LifecycleStatus.ACTIVE && !item.product.name.isNullOrBlank() && item.category.id == categoryId
+                val held = window.items.any { it.id == item.id }
+                window = window.patch(item, member)
+                held != member
+            }
+            is ItemChange.Deleted -> {
+                window = window.remove(change.id)
+                true
+            }
+        }
+        mutableState.value = withCount(withWindow(mutableState.value))
+        if (countMayChange) headerReread.request()
+    }
+
     private fun cancelAll() {
+        headerReread.cancel()
         listOf(headerJob, pageJob, moreJob, newerJob).forEach { it?.cancel() }
         headerJob = null; pageJob = null; moreJob = null; newerJob = null
         window = ItemWindow.Empty

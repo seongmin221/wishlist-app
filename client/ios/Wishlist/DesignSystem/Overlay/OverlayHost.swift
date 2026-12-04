@@ -18,12 +18,15 @@ struct WLDialogSpec {
     /// `dismissDialog`). 그때 `onDismissed`는 불리지 않는다(Android와 같다).
     let onDropped: () -> Void
     let onConfirm: () -> Void
+    /// C8: a card drawn by the caller instead of the standard one (content that follows live state, e.g. the
+    /// product delete confirmation's help, loading and progress). Its buttons close it with `dismiss()`.
+    var custom: (() -> AnyView)?
     /// Identifies this dialog for `dismissDialog` (Android compares the spec instance).
     let token = UUID()
 
     init(title: String, bullets: [String], cancelText: String, confirmText: String, confirmKind: WLButtonKind,
          target: WLDialogTarget? = nil, icon: AnyView? = nil, onDismissed: @escaping () -> Void = {},
-         onDropped: @escaping () -> Void = {}, onConfirm: @escaping () -> Void) {
+         onDropped: @escaping () -> Void = {}, custom: (() -> AnyView)? = nil, onConfirm: @escaping () -> Void) {
         self.title = title
         self.bullets = bullets
         self.cancelText = cancelText
@@ -33,6 +36,7 @@ struct WLDialogSpec {
         self.icon = icon
         self.onDismissed = onDismissed
         self.onDropped = onDropped
+        self.custom = custom
         self.onConfirm = onConfirm
     }
 }

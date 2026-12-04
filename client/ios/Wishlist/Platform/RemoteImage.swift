@@ -79,7 +79,7 @@ final class RemoteImageLoader: @unchecked Sendable {
         config.urlCache = URLCache(memoryCapacity: 0, diskCapacity: 50 * 1024 * 1024)
         config.requestCachePolicy = .returnCacheDataElseLoad
         #if DEBUG
-        config.protocolClasses = [SeedImageProtocol.self] + (config.protocolClasses ?? [])
+        config.protocolClasses = [SeedImageProtocol.self, FakeMediaProtocol.self] + (config.protocolClasses ?? [])
         #endif
         return URLSession(configuration: config)
     }
@@ -91,8 +91,10 @@ final class RemoteImageLoader: @unchecked Sendable {
     }
 
     /// The photo for a `frame` (points) at `scale`, downsampled so that `fill` (cover) or fit never upscales it.
-    func image(for url: URL, frame: CGSize, scale: CGFloat, fill: Bool) async -> UIImage? {
-        guard let key = Self.frameKey(url, frame: frame, scale: scale, fill: fill) else { return nil }
+    /// `cacheKey` (C8 `ProductSnapshot.imageKey`, `media:{id}` for a user photo whose signed URL changes) names
+    /// the memory entry instead of the address; the address index (`bestCached`) stays by URL.
+    func image(for url: URL, frame: CGSize, scale: CGFloat, fill: Bool, cacheKey: String? = nil) async -> UIImage? {
+        guard let key = Self.frameKey(url, frame: frame, scale: scale, fill: fill, cacheKey: cacheKey) else { return nil }
         return await load(key: key, url: url) { data in
             guard let source = Self.pixelSize(data) else { return nil }
             let px = Self.maxPixel(source: source, frame: frame, scale: scale, fill: fill)
@@ -118,8 +120,8 @@ final class RemoteImageLoader: @unchecked Sendable {
     }
 
     /// The memory-cached photo for the same arguments, if any (synchronous; safe to call from a view body).
-    func cached(for url: URL, frame: CGSize, scale: CGFloat, fill: Bool) -> UIImage? {
-        guard let key = Self.frameKey(url, frame: frame, scale: scale, fill: fill) else { return nil }
+    func cached(for url: URL, frame: CGSize, scale: CGFloat, fill: Bool, cacheKey: String? = nil) -> UIImage? {
+        guard let key = Self.frameKey(url, frame: frame, scale: scale, fill: fill, cacheKey: cacheKey) else { return nil }
         return memory.object(forKey: key as NSString)?.image
     }
 
@@ -157,10 +159,11 @@ final class RemoteImageLoader: @unchecked Sendable {
         return UIImage(cgImage: cg)
     }
 
-    private static func frameKey(_ url: URL, frame: CGSize, scale: CGFloat, fill: Bool) -> String? {
+    static func frameKey(_ url: URL, frame: CGSize, scale: CGFloat, fill: Bool, cacheKey: String? = nil) -> String? {
         let w = Int((frame.width * scale).rounded()), h = Int((frame.height * scale).rounded())
         guard w > 0, h > 0 else { return nil }
-        return "\(url.absoluteString)#\(w)x\(h)#\(fill ? "fill" : "fit")"
+        let base = cacheKey.flatMap { $0.isEmpty ? nil : $0 } ?? url.absoluteString
+        return "\(base)#\(w)x\(h)#\(fill ? "fill" : "fit")"
     }
 
     /// The displayed pixel size (EXIF orientations 5–8 swap width and height, like the thumbnail's transform).

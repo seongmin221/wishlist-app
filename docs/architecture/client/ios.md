@@ -185,3 +185,14 @@ C6 PR #23 후속에서 상세 owner는 목적 탭 선택·entry 최상단·활�
 - **모서리:** 전환층은 카드 20 → 상세 자리 모서리(`WLFrameProbe.corner`로 등록, 상품 상세 0)로 phase를 따라 바꾼다. 멈춘 상세 사진은 C4처럼 모서리가 없다. **사용자 확인 대기**(PR B 기록).
 - **DEBUG:** launch 인자 `-wl.debug.clearImageMemory`는 카드를 누를 때·뒤로가 시작될 때(`prepareBack`) 로더 메모리 cache를 비운다(`PhotoTransitionDebug`). 로그 category `images`가 로더 요청(`start`)과 실제 받기(`fetch`, URLCache 디스크 포함)를 따로 적는다.
 - **시뮬레이터 확인:** memory cache를 비운 push 첫 프레임(카드 사진), pop 첫 프레임(상세 사진, 모서리 0 → 20), 끌어서 뒤로 35%에서 멈췄다 놓기(상세 사진이 손가락을 따라 줄었다 돌아오고 상세에 사진이 남음), 사진 없는 카드(자리표시가 커짐). 사진은 `docs/history/architecture/client/c5-shots/ios/pr-b-*.png`.
+
+## 상품 편집·보완·삭제·사진·연속 처리 저장 (C8)
+
+- **상세:** `Features/Edit/`(`DetailEditHost`·`DetailEditViews`·`DeleteConfirm`·`PurposeSheet`·`PhotoPicking`·`EditText`·`JpegEncoder`). ⋯ 메뉴, 그 자리 편집, 정보 보완, 변경 버리기 확인, `DeleteConfirmCard`(`WLDialogSpec.custom`으로 실시간 상태를 따름), 목적 시트(같은 시트에서 C6 폼). 편집 중 뒤로가기·가장자리 스와이프는 `cancelEdit()`이다. `DraftTextSync`가 오래된 draft echo로 입력 글자가 덮이지 않게 한다.
+- **사진:** `.photosPicker(matching: .images)` → `JpegEncoder`(ImageIO thumbnail로 EXIF 반영, 긴 변 ≤ 2048, sRGB, JPEG 0.85→0.6) → `photoBytes(data:)`. `PhotoPickTracker`가 사진을 고르는 즉시(iCloud 로드 전) 시작해 인코딩·업로드 중 `저장`·`건너뛰기`·`다시 분석하기`를 잠그고, Presenter가 받지 않은 pick은 "사진을 올리지 못했어요"로 끝낸다.
+- **이미지 key:** `RemoteImageLoader`가 메모리 항목을 `cacheKey ?? url`로 짓고 상세·삭제 썸네일·홈 todo·연속 처리 카드가 `product.imageKey`를 넘긴다. C5 handoff·C5/C6 목록 loader는 URL key 그대로다.
+- **연속 처리:** `ReviewCardStack.onThrow(direction)`로 던지기 시작에 `confirm()`/`deferCard()`, `변경`은 C5 카테고리 시트·목적 시트(결과가 돌아올 때 카드가 아직 맨 앞일 때만 적용), 카드는 `변경`으로 바꾼 필드의 AI 안내 줄을 뺀다, `FillCardContent`, 문구는 `FlowSaveText`. `HomeFlowOwner.pass()`는 없앴다.
+- **DEBUG:** `FakeMediaProtocol`이 `media.wishlist.invalid`를 `fakeMediaBytes`로 응답한다(Release에는 없음, `strings`로 확인). UI 자동 조작 도구가 없어 `-wl.c8.screen <state>`가 실제 owner의 intent를 몰아 화면을 연다. 실제 손가락 입력과 시스템 PhotosPicker 안의 선택은 보지 못했다.
+- 새 파일은 `project.pbxproj`의 `Edit` group에 등록했다. 문자열은 `Localizable.xcstrings`.
+
+[구현·검증](../../history/architecture/client/c8-item-mutations-implementation-2026-10-27.md) · [화면](../../history/architecture/client/c8-shots/INDEX.md).
