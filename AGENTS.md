@@ -33,7 +33,7 @@ Use the following commit message format:
 - Use the GitHub issue number in `[#issue-number]` when one exists. Omit the brackets entirely when there is no issue number.
 - Use one of these categories:
   - `docs` for documentation
-  - `feature(platform)` for feature development, where `platform` is one of `ios`, `android`, `server`, `kmp`, or `ai`
+  - `feature(platform)` for feature development, where `platform` is one of `ios`, `android`, `server`, `kmp`, `ai`, or `ci` (`ci` is for repository operations such as GitHub Actions and review automation)
   - `bugfix` for bug fixes
 - Write the description in Korean.
 - Keep the first line to a short summary.

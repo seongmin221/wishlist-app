@@ -1,0 +1,182 @@
+name: PR review
+
+# develop 대상 PR을 Claude로 자동 리뷰한다(spec: docs/superpowers/specs/2026-12-02-auto-pr-review-design.md).
+# - 자동: PR opened·reopened·ready_for_review
+# - 재리뷰: PR 코멘트 `/review`(쓰기 권한자), 예비로 workflow_dispatch
+# 사용자 입력·PR 데이터·guard 출력은 셸 스크립트에 식으로 직접 넣지 않고 env로 넘긴다(스크립트 주입 방지).
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review]
+    branches: [develop]
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: PR 번호
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+jobs:
+  guard:
+    # 코멘트는 PR에 달린 것 중 `/review`가 들어 있을 때만 돈다.
+    # 정확한 일치(앞뒤 공백 무시)와 작성자 권한은 guard 스크립트가 판단한다.
+    if: >-
+      github.event_name != 'issue_comment' ||
+      (github.event.issue.pull_request && contains(github.event.comment.body, '/review'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      review: ${{ steps.guard.outputs.review }}
+      reason: ${{ steps.guard.outputs.reason }}
+      pr_number: ${{ steps.guard.outputs.pr_number }}
+      head_sha: ${{ steps.guard.outputs.head_sha }}
+      summary_only: ${{ steps.guard.outputs.summary_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/pr_review_guard.py
+      - name: Record skip reason
+        if: steps.guard.outputs.review != 'true'
+        env:
+          REASON: ${{ steps.guard.outputs.reason }}
+        run: |
+          printf '자동 리뷰를 건너뜀: %s\n' "$REASON" >> "$GITHUB_STEP_SUMMARY"
+
+  review:
+    needs: guard
+    if: needs.guard.outputs.review == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # guard를 통과한 실행만 같은 PR의 진행 중 리뷰를 취소한다.
+    concurrency:
+      group: pr-review-${{ needs.guard.outputs.pr_number }}
+      cancel-in-progress: true
+    env:
+      # Bash 하위 프로세스에서 구독 토큰 등 시크릿을 지운다.
+      CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1'
+    steps:
+      - name: Checkout PR head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.guard.outputs.head_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Fetch develop and pin review rules
+        run: |
+          git fetch --no-tags origin +refs/heads/develop:refs/remotes/origin/develop
+          # PR 문맥에서는 action이 head의 설정 경로를 지우고 base(develop) 것으로 복원한다.
+          # workflow_dispatch는 그 복원이 없으므로 여기서 같은 상태를 만든다. 지우는 목록은
+          # claude-code-action@469588f src/github/operations/restore-config.ts SENSITIVE_PATHS와 같다.
+          # develop에 있는 경로(.claude·CLAUDE.md·AGENTS.md)만 다시 받는다.
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            rm -rf .claude .mcp.json .claude.json CLAUDE.md CLAUDE.local.md AGENTS.md .gitmodules .ripgreprc .husky
+            git checkout origin/develop -- .claude CLAUDE.md AGENTS.md
+          fi
+
+      # 이 변경 전에 갈라진 PR head에는 스크립트가 없을 수 있어, 워크플로우 자신의 ref를 따로 받는다.
+      # head checkout 뒤에 받아야 루트 checkout의 clean이 지우지 않는다.
+      - name: Checkout workflow tools
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: .pr-review/tools
+          persist-credentials: false
+
+      - name: Collect previous reviews
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ needs.guard.outputs.pr_number }}
+        run: |
+          python3 .pr-review/tools/.github/scripts/pr_review_history.py \
+            --repo "$GITHUB_REPOSITORY" --pr "$PR_NUMBER" --out .pr-review/history.json
+          # 리뷰 중 Grep·Read가 저장소 사본을 함께 보지 않게 지운다.
+          rm -rf .pr-review/tools
+
+      # Verify가 이번 실행 전에 달린 같은 head의 요약(새 commit 없이 /review를 다시 단 경우)을
+      # 이번 게시로 착각하지 않도록 리뷰 시작 시각을 남긴다. GitHub의 created_at과 같은 UTC Z 형식이다.
+      - name: Record review start time
+        run: |
+          echo "REVIEW_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
+
+      - name: Review with Claude
+        # step timeout을 job timeout보다 짧게 두어 시간 초과가 step 실패(failure())로 잡히게 한다.
+        timeout-minutes: 55
+        uses: anthropics/claude-code-action@469588f42e6b1e94cd14ad09dccfeaec772ce0fd # v1.0.280
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          # issue_comment에서 .claude/ 등을 복원할 브랜치. 기본 브랜치 설정과 관계없이 develop으로 고정한다.
+          base_branch: develop
+          classify_inline_comments: 'false'
+          prompt: |
+            /pr-review ${{ needs.guard.outputs.pr_number }} --comment --head ${{ needs.guard.outputs.head_sha }} --history .pr-review/history.json${{ needs.guard.outputs.summary_only == 'true' && ' --summary-only' || '' }}
+
+            저장소: ${{ github.repository }}
+          claude_args: |
+            --model opus
+            --permission-mode dontAsk
+            --allowedTools "Skill,Agent,Task,Read,Grep,Glob,Bash(gh pr view:*),Bash(gh pr comment:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),mcp__github_inline_comment__create_inline_comment"
+            --disallowedTools "Edit,Write,NotebookEdit,WebFetch,WebSearch,Bash(gh api:*),Bash(gh pr view --comments:*),Bash(git diff --no-index:*),Read(./.git/**),Read(//proc/**)"
+
+      # 스킬이 요약을 게시하지 못하고 끝나면 action step은 성공하므로, 이번 실행이 시작된 뒤 달린
+      # 이 head SHA의 요약 코멘트를 확인한다. 없으면 실패로 끝내 아래 실패 코멘트가 남게 한다.
+      # 리뷰 중 PR이 닫혔으면 스킬은 게시하지 않고 멈추므로 실패로 보지 않는다.
+      - name: Verify summary posted
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ needs.guard.outputs.pr_number }}
+          HEAD_SHA: ${{ needs.guard.outputs.head_sha }}
+        run: |
+          state="$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json state --jq .state)"
+          if [ "$state" != "OPEN" ]; then
+            echo "::notice::PR #$PR_NUMBER 이(가) 리뷰 중 닫혔다(state=$state). 요약 확인을 건너뛴다."
+            exit 0
+          fi
+          # 비어 있으면 jq 비교가 모든 코멘트를 통과시키므로 먼저 확인한다.
+          : "${REVIEW_STARTED_AT:?리뷰 시작 시각이 기록되지 않았다}"
+          marker="<!-- pr-review:summary sha=$HEAD_SHA -->"
+          first_lines="$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and .created_at >= env.REVIEW_STARTED_AT) | .body | split("\n")[0] | rtrimstr("\r")')"
+          if ! grep -Fxq -- "$marker" <<<"$first_lines"; then
+            echo "::error::$REVIEW_STARTED_AT 이후 head $HEAD_SHA 에 대한 리뷰 요약 코멘트가 없다."
+            exit 1
+          fi
+
+      - name: Report failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ needs.guard.outputs.pr_number }}
+        run: |
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          # shellcheck disable=SC2016 # 백틱은 마크다운 코드 표기다.
+          body="$(printf '%s\n' \
+            '<!-- pr-review:failure -->' \
+            '**자동 리뷰 실패** — 이번 실행은 리뷰를 끝내지 못했습니다. "지적 없음"이 아닙니다.' \
+            '' \
+            "실행 기록: $run_url" \
+            '' \
+            '흔한 원인:' \
+            '- `CLAUDE_CODE_OAUTH_TOKEN` 시크릿이 없거나 만료됨(`claude setup-token` 토큰은 약 1년)' \
+            '- Claude 구독 사용량 한도 초과' \
+            '- 시간 초과(리뷰 step 55분)' \
+            '- 이전 리뷰 수집 실패(GitHub API)' \
+            '- 요약 게시 확인 실패(리뷰가 게시되지 않음)' \
+            '' \
+            '원인을 해결한 뒤 PR에 `/review` 코멘트를 달면 다시 리뷰합니다.')"
+          gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body "$body"
