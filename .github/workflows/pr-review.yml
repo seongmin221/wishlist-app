@@ -114,6 +114,7 @@ jobs:
           echo "REVIEW_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
 
       - name: Review with Claude
+        id: claude
         # step timeout을 job timeout보다 짧게 두어 시간 초과가 step 실패(failure())로 잡히게 한다.
         timeout-minutes: 55
         uses: anthropics/claude-code-action@469588f42e6b1e94cd14ad09dccfeaec772ce0fd # v1.0.280
@@ -132,6 +133,28 @@ jobs:
             --permission-mode dontAsk
             --allowedTools "Skill,Agent,Task,Read,Grep,Glob,Bash(gh pr view:*),Bash(gh pr comment:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),mcp__github_inline_comment__create_inline_comment"
             --disallowedTools "Edit,Write,NotebookEdit,WebFetch,WebSearch,Bash(gh api:*),Bash(gh pr view --comments:*),Bash(git diff --no-index:*),Read(./.git/**),Read(//proc/**)"
+
+      # 실행이 실패했을 때 원인을 볼 수 있도록 세션 경과를 요약해 남긴다. action은 전체 출력을
+      # 숨기므로(토큰 노출 방지) 도구 이름·Bash 명령·오류 결과 앞부분·최종 응답만 출력한다.
+      - name: Summarize Claude session
+        if: always() && steps.claude.outputs.execution_file != ''
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          jq -r '
+            def short(n): tostring | gsub("[\\r\\n]+"; " ") | .[0:n];
+            .[]
+            | if .type == "assistant" then
+                (.message.content[]? | select(.type == "tool_use")
+                 | "tool: \(.name) \(.input.command // .input.skill // .input.description // "" | short(160))")
+              elif .type == "user" then
+                (.message.content[]? | select(.type == "tool_result" and .is_error == true)
+                 | "error: \(.content | short(300))")
+              elif .type == "result" then
+                "result: \(.subtype) turns=\(.num_turns) denials=\(.permission_denials | length)",
+                "final: \(.result // "" | short(1500))"
+              else empty end
+          ' "$EXECUTION_FILE" || echo "세션 요약을 만들지 못했다."
 
       # 스킬이 요약을 게시하지 못하고 끝나면 action step은 성공하므로, 이번 실행이 시작된 뒤 달린
       # 이 head SHA의 요약 코멘트를 확인한다. 없으면 실패로 끝내 아래 실패 코멘트가 남게 한다.
