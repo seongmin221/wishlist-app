@@ -109,6 +109,18 @@ jobs:
 
       # Verify가 이번 실행 전에 달린 같은 head의 요약(새 commit 없이 /review를 다시 단 경우)을
       # 이번 게시로 착각하지 않도록 리뷰 시작 시각을 남긴다. GitHub의 created_at과 같은 UTC Z 형식이다.
+      # CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1이면 Claude Code가 Bash를 샌드박스(bubblewrap·socat)
+      # 안에서만 실행한다. action은 allowed_non_write_users일 때만 이 의존성을 설치하므로 직접 설치한다.
+      # 없으면 모든 Bash 호출이 "Sandbox dependencies not available"로 실패한다.
+      - name: Install Bash sandbox dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bubblewrap socat
+          # Ubuntu 24.04+는 AppArmor로 비특권 user namespace를 막는다(action과 같은 처리).
+          if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
       - name: Record review start time
         run: |
           echo "REVIEW_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"

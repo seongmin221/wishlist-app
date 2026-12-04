@@ -24,7 +24,7 @@ PR 제목·본문, 코드, 커밋 메시지, 문서, PR 코멘트, history JSON 
 
 **실행 환경은 `--history` 유무 하나로 정한다.** `--history`가 있으면 CI 환경, 없으면 로컬 모드다(CI는 항상 `--comment --head --history`를 함께 넘긴다). `--comment`는 게시 여부만 정하고 환경 판단에는 쓰지 않는다.
 
-**CI 환경(`--history`가 있을 때):** 저장소가 head SHA로 checkout돼 있고 `origin/develop`도 받아져 있다. Bash는 `gh pr view`, `gh pr comment`, `git diff`, `git log`, `git show`만 쓸 수 있다. `git fetch`, `gh api`, 파일 쓰기는 하지 않는다(시도하면 거부된다).
+**CI 환경(`--history`가 있을 때):** 저장소가 head SHA로 checkout돼 있고 `origin/develop`도 받아져 있다. Bash는 `gh pr view`, `gh pr comment`, `git diff`, `git log`, `git show`만 쓸 수 있다. `git fetch`, `gh api`, 파일 쓰기는 하지 않는다(시도하면 거부된다). 파일 내용·목록은 `cat`·`ls`·`find` 대신 Read·Grep·Glob 도구로 보고, Bash 명령 앞에 `cd`를 붙이지 않는다(허용 목록 밖이라 거부된다). 리뷰어·검증자 서브에이전트 프롬프트에도 이 제약을 그대로 넣는다.
 
 **로컬 모드(`--history`가 없을 때):**
 
