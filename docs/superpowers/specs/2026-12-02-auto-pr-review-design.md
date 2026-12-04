@@ -39,7 +39,7 @@ develop 대상 PR을 올리면 사람이 손대지 않아도 Claude 리뷰가 �
 
 - PR 문맥(`pull_request`, PR에 단 `issue_comment`)에서는 `.claude/`, `CLAUDE.md`, `AGENTS.md` 등을 **base 브랜치 것으로 덮어쓰고, base에 없는 경로는 지운다**. PR의 사본은 `.claude-pr/`에 보존만 한다(`src/github/operations/restore-config.ts`). `workflow_dispatch`는 PR 문맥이 아니라 이 복원이 일어나지 않는다.
 - 권한 모드 기본값이 `auto`라서 `--allowedTools` 목록 밖 도구도 safety review를 통과하면 실행된다(`src/modes/permission-mode.ts`).
-- 하위 프로세스 env scrub(`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`)은 기본으로 꺼져 있다(`action.yml`). 켜면 Anthropic·클라우드·Actions 시크릿을 하위 프로세스 환경에서 best-effort로 지운다(`docs/security.md`).
+- 하위 프로세스 env scrub(`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`)은 기본으로 꺼져 있다(`action.yml`). 켜면 Anthropic·클라우드·Actions 시크릿을 하위 프로세스 환경에서 best-effort로 지운다(`docs/security.md`). 첫 실행에서 확인한 것: 켜면 Claude Code가 Bash를 bubblewrap·socat 샌드박스에서만 실행하고(의존성이 없으면 모든 Bash가 실패), `--permission-mode`를 default로 강제한다. 샌드박스 안 Bash는 허용 목록 밖 명령(`cat` 등)도 자동 허용되므로, Bash의 실제 경계는 허용 목록이 아니라 샌드박스(쓰기·네트워크 제한)다. `gh`는 토큰을 유지한다.
 - `github_token`을 넘기면 Claude GitHub App·`id-token` 권한이 필요 없다. 명시적 `prompt`가 있으면 agent mode로 돈다. 코멘트 작성자의 쓰기 권한을 action이 직접 확인한다.
 - `workflow_dispatch`에서는 인라인 코멘트 MCP 도구가 로드되지 않는다(`src/mcp/install-mcp-server.ts`).
 - 인라인 코멘트는 기본(`classify_inline_comments: true`)으로 세션 종료 뒤 따로 게시된다. `confirmed: true`로 달면 바로 게시된다.
@@ -98,7 +98,7 @@ guard는 **head SHA를 API로 한 번 확정**한다. checkout(`ref: <sha>`, `fe
 ### 리뷰 기준의 출처
 
 - 스킬과 저장소 규칙(`.claude/`, `CLAUDE.md`, `AGENTS.md`)은 PR 문맥에서 action이 **항상 base(develop) 것으로 복원**한다. 그래서 PR이 `.claude/skills/pr-review/`를 바꿔도 그 PR의 리뷰는 develop의 기준으로 돈다.
-- `workflow_dispatch`는 이 복원이 일어나지 않으므로, 워크플로우가 checkout 뒤 action이 PR 문맥에서 지우는 head 설정 경로(`.claude .mcp.json .claude.json CLAUDE.md CLAUDE.local.md AGENTS.md .gitmodules .ripgreprc .husky`)를 같은 목록으로 지우고, `git checkout origin/develop -- .claude CLAUDE.md AGENTS.md`로 develop 것만 복원해 같은 상태를 만든다.
+- `workflow_dispatch`는 이 복원이 일어나지 않으므로, 워크플로우가 checkout 뒤 action이 PR 문맥에서 지우는 head 설정 경로(`.claude .mcp.json .claude.json CLAUDE.md CLAUDE.local.md AGENTS.md .gitmodules .ripgreprc .husky`)를 같은 목록으로 지우고, `git checkout $GITHUB_SHA -- .claude CLAUDE.md AGENTS.md`로 워크플로우 ref(보통 develop) 것만 복원해 같은 상태를 만든다. 쓰기 권한자가 `--ref <브랜치>`로 dispatch하면 그 브랜치의 스킬로 리뷰하므로, 스킬 변경을 병합 전에 시험할 수 있다.
 - 한계: `pull_request` 트리거는 PR 쪽 워크플로우 파일로 돌기 때문에 PR이 그 PR 자동 실행의 워크플로우 자체(프롬프트, 시크릿을 다루는 step 등)는 바꿀 수 있다. 그래서 이 저장소에 push할 수 있는 사람은 시크릿을 빼낼 수 있다. fork를 제외하므로 그런 사람의 PR만 해당한다. `/review`·dispatch는 develop의 워크플로우로 돈다.
 
 ### 리뷰 스킬

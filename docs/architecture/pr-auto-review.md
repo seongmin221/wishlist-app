@@ -51,11 +51,13 @@ gh secret set CLAUDE_CODE_OAUTH_TOKEN
 
 ## 알려진 한계
 
-- 병합 전에는 CI에서만 확인되는 항목이 검증되지 않았다. 첫 실행에서 확인한다.
-  - `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`에서도 `gh`가 토큰을 유지하는지.
-  - 여러 줄 `gh pr comment --body '…'`가 `dontAsk` 허용 목록을 통과하는지.
-  - 서브에이전트가 허용된 Bash 도구를 물려받는지.
-- 이 PR의 자동 실행은 develop에 스킬이 아직 없어 실패한다. 첫 실전 검증은 병합 뒤 열려 있는 PR #29 또는 #28에 `/review`를 다는 것이다.
+- 첫 실행(2026-12-04, PR #28)에서 확인한 것:
+  - `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`이면 Claude Code가 Bash를 bubblewrap·socat 샌드박스에서만 실행한다. action은 `allowed_non_write_users`일 때만 이 의존성을 설치하므로 워크플로우가 직접 설치한다. 없으면 모든 Bash가 "Sandbox dependencies not available"로 실패한다.
+  - 같은 조건에서 `--permission-mode`는 default로 강제되고, 샌드박스 안 Bash는 허용 목록 밖 명령(`cat` 등)도 자동 허용된다. `cd`를 앞에 붙인 명령은 거부된다. Bash의 실제 경계는 샌드박스다.
+  - `gh`는 scrub 아래에서도 토큰을 유지한다.
+  - 서브에이전트를 백그라운드로 띄우고 응답을 끝내면 세션이 끝나 리뷰가 게시되지 않는다. 스킬이 `run_in_background: false`를 요구한다.
+- action은 Claude 출력 전체를 숨긴다. "Summarize Claude session" step이 도구 호출·오류 앞부분·최종 응답만 로그에 남기므로 실패 원인은 여기서 본다.
+- 스킬을 고친 브랜치는 `gh workflow run pr-review.yml --ref <브랜치> -f pr=<번호>`로 병합 전에 시험할 수 있다(dispatch는 워크플로우 ref의 `.claude/`를 쓴다). PR·`/review` 실행은 항상 develop의 스킬을 쓴다.
 - diff 밖 줄이거나 `--summary-only`·dispatch라서 요약에만 실린 지적은 인라인 스레드가 없다. 그래서 resolve·답글로 "작성자 판단" 표시를 할 수 없다.
 - review job의 "Fetch develop" step은 `persist-credentials: false` checkout 뒤 인증 없는 `git fetch`로 develop을 받는다. 저장소가 public인 동안만 동작한다(guard·history 단계는 토큰으로 API를 부르므로 해당하지 않는다).
 - 이 저장소에 push할 수 있는 사람은 시크릿(`CLAUDE_CODE_OAUTH_TOKEN` 등)을 빼낼 수 있다. 예를 들어 PR에서 워크플로우를 바꾸면 그 PR의 자동 실행이 바뀐 워크플로우로 돈다. fork 제외와 쓰기 권한자 확인은 외부인만 막는다.
