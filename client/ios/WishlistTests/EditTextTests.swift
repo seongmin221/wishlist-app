@@ -111,6 +111,15 @@ final class EditTextTests: XCTestCase {
         XCTAssertEqual(sync.incoming("WH-1000XM7", text: "WH-1000XM6 B"), "WH-1000XM7")
     }
 
+    /// PR #29 review: the name field's 200 code point limit waits for the IME composition (marked text) to end.
+    func testDraftTextLimitWaitsForTheComposition() {
+        let full = String(repeating: "가", count: 199)
+        XCTAssertNil(DraftTextLimit.limited(full + "かんじ", composing: true))
+        XCTAssertEqual(DraftTextLimit.limited(full + "漢字", composing: false), full + "漢")
+        XCTAssertNil(DraftTextLimit.limited(full + "漢", composing: false))
+        XCTAssertNil(DraftTextLimit.limited("이름", composing: false))
+    }
+
     func testPhotoMemoryKeyIsTheImageKeyWhenThereIsOne() throws {
         let signed = try XCTUnwrap(URL(string: "https://media.example/display/m1?sig=a"))
         let resigned = try XCTUnwrap(URL(string: "https://media.example/display/m1?sig=b"))

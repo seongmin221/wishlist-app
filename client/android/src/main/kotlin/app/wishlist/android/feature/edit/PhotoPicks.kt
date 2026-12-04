@@ -31,7 +31,8 @@ internal data class PhotoPick(
 
 /**
  * Re-encodes each pick off the main thread ([encodeContext]) on [scope] (the screen owner's), then hands the JPEG
- * to [deliver] (`pickPhoto` / `pickFillPhoto`; false: the Presenter cannot take a pick now — saving or 다시 분석).
+ * to [deliver] (`pickPhoto` / `pickFillPhoto`; false: the Presenter cannot take a pick now — saving or 다시 분석 —
+ * and the user is told; null: the pick's card left meanwhile and the pick ends without a notice).
  * A newer pick cancels the older encode.
  *
  * The wait (review 5b I1, final review I-1): a pick starts it with the draft's pick token at that moment; it ends
@@ -44,7 +45,7 @@ internal class PhotoPicks(
     private val scope: CoroutineScope,
     private val encodeContext: CoroutineContext = Dispatchers.Default,
     private val logFailure: (String, Throwable) -> Unit = { message, e -> android.util.Log.w("WishlistPhoto", message, e) },
-    private val deliver: (PhotoBytes) -> Boolean,
+    private val deliver: (PhotoBytes) -> Boolean?,
 ) {
     private val mutable = MutableStateFlow(PhotoPick())
     val state: StateFlow<PhotoPick> = mutable.asStateFlow()
@@ -83,7 +84,11 @@ internal class PhotoPicks(
             }
             EditPhotoDebug.takeHold().takeIf { it > 0 }?.let { kotlinx.coroutines.delay(it) }
             mutable.value = mutable.value.copy(encoding = false)
-            if (!deliver(PhotoBytes(bytes))) drop()
+            when (deliver(PhotoBytes(bytes))) {
+                true -> Unit
+                false -> drop()
+                null -> forget()
+            }
         }
     }
 

@@ -56,6 +56,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -159,9 +160,9 @@ internal fun FillFlowScreen(
     LaunchedEffect(fillToken, pick.waiting, pick.encoding, state.saving, state.reanalyzing) {
         owner.observeDraftPhoto(fillToken, state.saving, state.reanalyzing)
     }
-    val previews = remember { PreviewFollow() }
+    // The card memory lives in the owner: a rotation composes this screen again without leaving the card (PR #29 review P1).
     LaunchedEffect(current?.item?.id, state.fill?.photo) {
-        if (previews.shouldForget(current?.item?.id, state.fill?.photo)) owner.forgetPhoto()
+        owner.observeCard(current?.item?.id, state.fill?.photo)
     }
 
     // The card sliding out keeps its own draft, errors and preview (review 5b M-b): the state already belongs to the next card.
@@ -275,20 +276,6 @@ private class KeptFill {
     }
 }
 
-/** Main-thread memory of the last card and photo draft seen, for dropping the platform preview at the right time. */
-private class PreviewFollow {
-    private var cardId: String? = null
-    private var photo: PhotoDraft? = null
-
-    /** True when the card changed, or the draft stopped showing a pick (not while the platform still encodes). */
-    fun shouldForget(nowId: String?, nowPhoto: PhotoDraft?): Boolean {
-        val forget = nowId != cardId || (photo is PhotoDraft.Picked && nowPhoto !is PhotoDraft.Picked)
-        cardId = nowId
-        photo = nowPhoto
-        return forget
-    }
-}
-
 /**
  * 한 상품의 보완 내용(보드 순서). 새 상품은 맨 위부터 보인다(내용마다 새 스크롤 상태). [draft]가 없으면(날아가는 카드)
  * 상품 값만 보인다. 입력은 [enabled]일 때만 받는다(저장·다시 분석 중에는 잠긴다).
@@ -333,7 +320,7 @@ private fun FillContent(
         FillField(stringResource(R.string.flow_fill_name_label)) {
             if (draft != null) {
                 var name by rememberDraftText(draft.name, item.id, reseedKey)
-                NameField(name, enabled) { name = limitDraftText(it); onName(name) }
+                NameField(name, enabled) { name = limitDraftText(it); onName(name.text) }
             } else {
                 val name = item.product.name?.takeIf { it.isNotBlank() }
                 FieldBox(enabled = false) {
@@ -423,7 +410,7 @@ private fun FillPhoto(
 
 /** 제품명 입력(높이 56, 모서리 20, 카드색, 왼쪽 18, 16): 한 줄, 최대 200, 안내 "예: 소니 WH-1000XM6". */
 @Composable
-private fun NameField(value: String, enabled: Boolean, onValueChange: (String) -> Unit) {
+private fun NameField(value: TextFieldValue, enabled: Boolean, onValueChange: (TextFieldValue) -> Unit) {
     val c = LocalWLColors.current
     val label = stringResource(R.string.flow_fill_name_label)
     BasicTextField(
@@ -445,7 +432,7 @@ private fun NameField(value: String, enabled: Boolean, onValueChange: (String) -
                     .padding(horizontal = 18.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
-                if (value.isEmpty()) WLText(stringResource(R.string.flow_fill_name_placeholder), FieldValue, color = c.textSecondary, maxLines = 1)
+                if (value.text.isEmpty()) WLText(stringResource(R.string.flow_fill_name_placeholder), FieldValue, color = c.textSecondary, maxLines = 1)
                 inner()
             }
         },

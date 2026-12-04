@@ -85,7 +85,8 @@ internal const val DETAIL_STEP_FAILURE = "DETAIL_STEP_FAILURE"
  * - [requestDelete] reads ITEM-03 first when the item carries no deletionImpact; [confirmDelete] sends
  *   ITEM-05; success or NOT_FOUND sets [ItemDetailState.deleted].
  * - [reanalyze] (REANALYZE allowed, view mode only: refused while a draft is open) uses one Idempotency-Key per user action: after NETWORK/TIMEOUT/SERVER
- *   the next call reuses it; success or any other failure discards it.
+ *   the next call reuses it while the shown item keeps the version it was issued at (a newer version means the kept
+ *   action may have run: a new action gets a new key); success or any other failure discards it.
  * - One command (save, delete or its impact read, reanalysis) at a time; others are ignored meanwhile.
  *   A command's answer is published only while its job is active and inside the session gate of the
  *   snapshot it was sent for. An account change cancels draft, upload and commands with the C4 reset.
@@ -133,7 +134,8 @@ class ItemDetailPresenter internal constructor(
         photo = { mutableState.value.draft?.photo },
         setPhoto = { photo -> mutableState.value.draft?.let { setDraft(it.copy(photo = photo)) } },
     )
-    private var reanalyzeKey: String? = null
+    /** The kept ITEM-06 key and the item version it was issued at. */
+    private var reanalyzeKey: Pair<String, Int>? = null
 
     init {
         scope.launch { session.state.collect { followSession(it) } }
@@ -367,7 +369,10 @@ class ItemDetailPresenter internal constructor(
             val s = mutableState.value
             val item = s.item ?: return@intent
             if (s.draft != null || s.deleted || s.delete != null || command != null || ItemAction.REANALYZE !in item.allowedActions) return@intent
-            val key = reanalyzeKey ?: ids.newId().also { reanalyzeKey = it }
+            // A key kept after NETWORK/TIMEOUT/SERVER is for that action on that version: once the item moved on (the
+            // action may have run), a replay would answer for it and start nothing (PR #29 review).
+            val key = reanalyzeKey?.takeIf { it.second == item.version }?.first
+                ?: ids.newId().also { reanalyzeKey = it to item.version }
             val snapshot = observedSession
             mutableState.value = s.copy(reanalyzing = true, notice = null, noticeError = null)
             runCommand {

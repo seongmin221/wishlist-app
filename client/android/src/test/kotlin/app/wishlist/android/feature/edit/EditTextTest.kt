@@ -12,6 +12,8 @@ import app.wishlist.shared.model.ItemAction
 import app.wishlist.shared.model.ProductSnapshot
 import app.wishlist.shared.model.PurposeImpact
 import app.wishlist.shared.presentation.DetailNoticeKind
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -129,5 +131,21 @@ class EditTextTest {
         // Typed field: the draft echoing the user's text (or lagging behind it) never replaces it.
         assertNull(DraftTextSync.follow(local = "내가 친 이름", seeded = "옛 이름", draft = "내가 친"))
         assertNull(DraftTextSync.follow(local = "같음", seeded = "같음", draft = "같음"))
+    }
+
+    /**
+     * PR #29 review: the 200 code point limit of the name and brand fields waits for the IME composition to end
+     * (C5: the committed text is limited), like `WLInput`; a committed overflow is cut at a whole grapheme.
+     */
+    @Test fun theDraftTextLimitWaitsForTheComposition() {
+        val full = "가".repeat(199)
+        val composing = TextFieldValue(full + "한ㄱ", TextRange(201), composition = TextRange(199, 201))
+        assertEquals(composing, limitDraftText(composing))
+
+        val committed = limitDraftText(TextFieldValue(full + "한글", TextRange(201)))
+        assertEquals(full + "한", committed.text)
+        assertEquals(TextRange(200), committed.selection)
+        val short = TextFieldValue("이름", TextRange(1))
+        assertEquals(short, limitDraftText(short))
     }
 }

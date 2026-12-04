@@ -147,6 +147,8 @@ final class FlowSaveTests: XCTestCase {
         await SharedTestRuntime.eventually(timeout: 10) { owner.state.saved == 1 && owner.state.current?.item.id != first }
     }
 
+    /// PR #29 review: 저장하고 다음 waits while the chosen photo is still on its way (the Presenter does not hold it
+    /// yet, a save now would go without it); once the pick lands, the save carries it.
     @MainActor
     func testFillPhotoKeepsTheSaveWaitingUntilThePickLands() async throws {
         let runtime = await SharedTestRuntime.readyDebug()
@@ -154,9 +156,24 @@ final class FlowSaveTests: XCTestCase {
         let owner = await started(runtime, .fill)
         defer { owner.close() }
         await SharedTestRuntime.eventually { owner.state.fill != nil }
+        let first = try XCTUnwrap(owner.state.current?.item.id)
+        // A card a save would take at once: name and category filled.
+        owner.setFillName("C8 사진 대기 이름")
+        owner.setFillCategory(id: "C026", name: "헤드폰")
+        await SharedTestRuntime.eventually { owner.state.fill?.category?.id == "C026" && owner.state.fill?.name == "C8 사진 대기 이름" }
 
+        // Chosen, not yet loaded: the save is ignored (no request, the card stays).
+        let id = try XCTUnwrap(owner.beginFillPick())
+        XCTAssertTrue(owner.photoBusy)
+        owner.saveFill()
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertFalse(owner.state.saving)
+        XCTAssertEqual(owner.state.saved, 0)
+        XCTAssertEqual(owner.state.current?.item.id, first)
+
+        // The first upload fails, 다시 시도 lands it.
         try XCTUnwrap(runtime.debugControls()).failNextItemMutation(api: .media01, kind: .network, code: nil)
-        let picked = await owner.pickFillPhoto(data: try XCTUnwrap(Self.photo()))
+        let picked = await owner.pickFillPhoto(data: try XCTUnwrap(Self.photo()), id: id)
         XCTAssertTrue(picked)
         XCTAssertNotNil(owner.pickedPreview)
         await SharedTestRuntime.eventually(timeout: 10) {
@@ -166,10 +183,19 @@ final class FlowSaveTests: XCTestCase {
         await SharedTestRuntime.eventually(timeout: 10) {
             DetailPhotoLayer.of(owner.state.fill?.photo, encoding: owner.photoBusy) == .ready
         }
-        // Skipping moves on: the next card has no pick and no preview.
-        let id = owner.state.current?.item.id
-        owner.skip()
-        await SharedTestRuntime.eventually { owner.state.current?.item.id != id && owner.pickedPreview == nil && !owner.photoBusy }
+        let mediaId = try XCTUnwrap((owner.state.fill?.photo as? PhotoDraftPicked)?.mediaId)
+        XCTAssertFalse(owner.photoBusy)
+
+        // Landed: the save goes, with the photo.
+        owner.saveFill()
+        await SharedTestRuntime.eventually(timeout: 10) { owner.state.saved == 1 && owner.state.current?.item.id != first }
+        let detail = ItemDetailPresenterOwner(runtime: runtime)
+        defer { detail.close() }
+        detail.load(id: first)
+        await SharedTestRuntime.eventually(timeout: 10) { detail.item?.id == first && !detail.loading }
+        XCTAssertEqual(detail.item?.product.imageMediaId, mediaId)
+        XCTAssertFalse(owner.photoBusy)
+        XCTAssertNil(owner.pickedPreview)
     }
 
     /// Final review I-1: the pick starts when the photo is chosen (before its file loads), so 저장하고 다음 and

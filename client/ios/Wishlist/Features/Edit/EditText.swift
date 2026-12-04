@@ -157,6 +157,17 @@ enum EditText {
     }
 }
 
+/// The 200 code point limit of the draft's name and brand (the board's max 200). It is applied to committed text
+/// only: while the IME composes (marked text) nothing is cut, like `WLInput` (C5; PR #29 review).
+enum DraftTextLimit {
+    /// The text to show instead of `text`, or nil to keep it.
+    static func limited(_ text: String, composing: Bool) -> String? {
+        guard !composing else { return nil }
+        let limited = WLInput.truncate(text, maxLength: Int(ItemDraftRules.shared.TEXT_LIMIT), unit: .codePoint)
+        return limited == text ? nil : limited
+    }
+}
+
 /// Keeps an in-place text field and its draft value apart while intents are on their way: the field shows
 /// what is typed, and takes a draft value only when it did not come from this field (a 409 or refresh
 /// rebase, the first draft). Values the field sent are remembered until the draft catches up with the text.

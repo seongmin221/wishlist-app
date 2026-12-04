@@ -35,6 +35,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -113,7 +114,7 @@ internal fun FillContent(item: WishlistItem, noticeRes: Int, state: ItemDetailSt
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(WishlistTokens.Radius.l)).background(c.card).padding(vertical = WishlistTokens.Space.s4)) {
                     var name by rememberDraftText(draft.name, host.editKey, host.reseedKey)
-                    FillNameRow(name, enabled) { name = limitDraftText(it); presenter.setName(name) }
+                    FillNameRow(name, enabled) { name = limitDraftText(it); presenter.setName(name.text) }
                     EditRow(stringResource(R.string.detail_category), enabled, host.openCategory) {
                         EditValue(draft.category?.name?.takeIf { it.isNotBlank() }, stringResource(R.string.detail_category_empty))
                     }
@@ -149,7 +150,7 @@ private fun FillRow(label: String, value: String?, empty: String, onClick: () ->
 
 /** FProductFillEdit 제품명 줄: 라벨 60 + 오른쪽 정렬 15/700 입력(높이 40, 밑줄 1.5 글자색), 안내 "예: 소니 WH-1000XM6". */
 @Composable
-private fun FillNameRow(value: String, enabled: Boolean, onValueChange: (String) -> Unit) {
+private fun FillNameRow(value: TextFieldValue, enabled: Boolean, onValueChange: (TextFieldValue) -> Unit) {
     val c = LocalWLColors.current
     val label = stringResource(R.string.edit_name)
     val source = remember { MutableInteractionSource() }
@@ -172,7 +173,7 @@ private fun FillNameRow(value: String, enabled: Boolean, onValueChange: (String)
             modifier = Modifier
                 .weight(1f)
                 .height(40.dp)
-                .alpha(if (enabled || value.isNotEmpty()) 1f else DISABLED_ALPHA)
+                .alpha(if (enabled || value.text.isNotEmpty()) 1f else DISABLED_ALPHA)
                 .semantics { contentDescription = label }
                 .drawBehind {
                     val stroke = 1.5.dp.toPx()
@@ -181,7 +182,7 @@ private fun FillNameRow(value: String, enabled: Boolean, onValueChange: (String)
                 },
             decorationBox = { inner ->
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
-                    if (value.isEmpty()) BasicText(stringResource(R.string.edit_fill_name_placeholder), style = style.copy(color = c.textSecondary))
+                    if (value.text.isEmpty()) BasicText(stringResource(R.string.edit_fill_name_placeholder), style = style.copy(color = c.textSecondary))
                     inner()
                 }
             },

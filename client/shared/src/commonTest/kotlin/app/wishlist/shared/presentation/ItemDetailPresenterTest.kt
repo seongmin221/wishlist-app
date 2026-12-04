@@ -1045,6 +1045,30 @@ class ItemDetailEditingTest {
         assertEquals(listOf<Any?>("key-1", "key-1", "key-1", "key-2", "key-3"), h.mutations.sent.map { it.body })
     }
 
+    /**
+     * PR #29 review: a TIMEOUT may have started the analysis on the server. Once the shown item moved on (another
+     * version), the kept key is not sent again — a replay would answer for the old action and start nothing.
+     */
+    @Test fun aKeptReanalyzeKeyIsNotReusedOnceTheItemMovedOn() = scenario(start = incomplete.copy(analysis = app.wishlist.shared.model.ItemAnalysis(AnalysisStatus.FAILED_RETRYABLE),
+        allowedActions = setOf(ItemAction.EDIT, ItemAction.DELETE, ItemAction.MANUAL_COMPLETE, ItemAction.REANALYZE))) { h ->
+        h.mutations.reanalyses.answer(ClientResult.Failure(ClientError(ErrorKind.TIMEOUT)))
+        h.presenter.reanalyze(); advanceUntilIdle()
+        assertEquals(DetailNoticeKind.REANALYZE_FAILED, h.state.notice)
+
+        // The analysis ran on the server and failed again: the item comes back retryable at a newer version.
+        val failedAgain = h.state.item!!.copy(version = h.state.item!!.version + 2)
+        h.get.gets.answer(ClientResult.Success(failedAgain))
+        h.presenter.load(itemId); advanceUntilIdle()
+        assertEquals(failedAgain, h.state.item)
+
+        h.mutations.reanalyses.answer(ClientResult.Failure(ClientError(ErrorKind.SERVER)))
+        h.presenter.reanalyze(); advanceUntilIdle()
+        // Still the same item version: a retry of that action keeps its key.
+        h.mutations.reanalyses.answer(ClientResult.Failure(ClientError(ErrorKind.SERVER)))
+        h.presenter.reanalyze(); advanceUntilIdle()
+        assertEquals(listOf<Any?>("key-1", "key-2", "key-2"), h.mutations.sent.map { it.body })
+    }
+
     /** Code review: a 409 means the shown item is stale; the latest one is shown with the notice (like the flow's card). */
     @Test fun aReanalyzeConflictShowsTheLatestItem() = scenario(start = incomplete.copy(analysis = app.wishlist.shared.model.ItemAnalysis(AnalysisStatus.FAILED_RETRYABLE),
         allowedActions = setOf(ItemAction.EDIT, ItemAction.DELETE, ItemAction.MANUAL_COMPLETE, ItemAction.REANALYZE))) { h ->

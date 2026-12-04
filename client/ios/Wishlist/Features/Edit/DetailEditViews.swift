@@ -490,6 +490,12 @@ private struct DraftInlineField: View {
     @Environment(\.wlColors) private var c
     @State private var text = ""
     @State private var sync = DraftTextSync()
+    @State private var composition = WLInputComposition()
+
+    /// The IME committed its marked text: the limit applies now.
+    private func reconcile() {
+        if let limited = DraftTextLimit.limited(text, composing: composition.isComposing) { text = limited }
+    }
 
     var body: some View {
         TextField("", text: $text, prompt: Text(placeholder).foregroundStyle(c.textSecondary))
@@ -500,12 +506,13 @@ private struct DraftInlineField: View {
             .frame(height: 40)
             .overlay(alignment: .bottom) { Rectangle().fill(c.text).frame(height: 1.5) }
             .accessibilityLabel(label)
+            .background(WLInputCompositionProbe(composition: composition, onCommitted: reconcile))
             .onChange(of: value, initial: true) { _, next in
                 if let shown = sync.incoming(next, text: text) { text = shown }
             }
             .onChange(of: text) { _, typed in
-                let limited = WLInput.truncate(typed, maxLength: ItemDraftRules.shared.TEXT_LIMIT.asInt, unit: .codePoint)
-                if limited != typed { text = limited; return }
+                // Marked text is never cut (PR #29 review): the limit waits for the composition to end.
+                if let limited = DraftTextLimit.limited(typed, composing: composition.isComposing) { text = limited; return }
                 guard typed != value else { return }
                 sync.typed(typed)
                 onChange(typed)
