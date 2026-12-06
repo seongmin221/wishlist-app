@@ -115,7 +115,8 @@ private sealed interface CardOutcome {
  *   a 409 re-reads ITEM-03 and rebases the draft ([FlowNotice.CHANGED_ELSEWHERE]) or drops a card that
  *   left the group.
  * - [reanalyze] (REANALYZE allowed) sends ITEM-06 with one Idempotency-Key per user action, reused only
- *   when the same card retries after NETWORK/TIMEOUT/SERVER. Success counts [HomeFlowState.reanalyzed]
+ *   when the same card at the same version retries after NETWORK/TIMEOUT/SERVER (a newer version gets a new
+ *   key: the kept action may have run). Success counts [HomeFlowState.reanalyzed]
  *   and moves on (the item is PROCESSING again); 429 is [FlowNotice.REANALYZE_LIMITED], any other failure
  *   [FlowNotice.REANALYZE_FAILED] (a 409 also brings in the latest item).
  * - One 정보 보완 command at a time; it locks the card.
@@ -187,7 +188,8 @@ class HomeFlowPresenter internal constructor(
     private var saving = false
     private var reanalyzing = false
     private var command: Job? = null
-    private var reanalyzeKey: String? = null
+    /** The kept ITEM-06 key and the card version it was issued at. */
+    private var reanalyzeKey: Pair<String, Int>? = null
     private val lane = object : LaneSteps {
         override suspend fun <T> step(call: suspend () -> ClientResult<T>) = this@HomeFlowPresenter.step(call)
         override suspend fun commit(snapshot: SessionSnapshot, publish: () -> Unit) = this@HomeFlowPresenter.commit(snapshot, publish)
@@ -278,7 +280,10 @@ class HomeFlowPresenter internal constructor(
             if (editableFill() == null || group != FILL_GROUP) return@intent
             val item = fillItem ?: return@intent
             if (ItemAction.REANALYZE !in item.allowedActions) return@intent
-            val key = reanalyzeKey ?: ids.newId().also { reanalyzeKey = it }
+            // A key kept after NETWORK/TIMEOUT/SERVER is for that action on that card version: once the card moved on
+            // (the action may have run), a replay would answer for it and start nothing (PR #29 review, like the detail).
+            val key = reanalyzeKey?.takeIf { it.second == item.version }?.first
+                ?: ids.newId().also { reanalyzeKey = it to item.version }
             val snapshot = observed
             reanalyzing = true
             clearNotice()
@@ -295,7 +300,7 @@ class HomeFlowPresenter internal constructor(
                 }
                 commit(snapshot) {
                     reanalyzing = false
-                    if (reanalyzeKey == key && (result is ClientResult.Success || (result as ClientResult.Failure).error.kind !in DraftCommands.RETRY_SAME_KEY)) {
+                    if (reanalyzeKey?.first == key && (result is ClientResult.Success || (result as ClientResult.Failure).error.kind !in DraftCommands.RETRY_SAME_KEY)) {
                         reanalyzeKey = null
                     }
                     landFill(item.id, outcome) { reanalyzed++ }

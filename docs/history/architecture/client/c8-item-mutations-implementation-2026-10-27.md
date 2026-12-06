@@ -120,7 +120,7 @@ C7 설계·기록이 ITEM 번호를 섞어 적었다(예: "ITEM-07 검토", "ITE
 
 - **[P1] Android 보완 카드의 사진이 회전 뒤 사라짐:** 카드와 사진 draft를 기억하던 `PreviewFollow`가 화면의 `remember`에 있었다. 회전으로 화면이 다시 그려지면 첫 관찰이 "다른 카드"로 읽혀 `forgetPhoto()`가 불렸고, KMP draft에는 고른 사진이 남은 채 미리보기와 `다시 시도`·`되돌리기`만 사라졌다. 이제 이 기억은 `HomeFlowOwner`(ViewModel)의 `observeCard`에 있어 회전을 넘어 유지된다.
 - **[P2] Android 인코딩 중 `건너뛰기`:** 사진을 고를 때 카드 id를 기억한다. 인코딩이 끝났을 때 그 카드가 이미 앞에 없으면 다음 카드에 넘기지 않고 조용히 끝낸다(iOS `pickCardID`와 같다). `PhotoPicks`의 deliver는 `Boolean?`이고, null은 "카드가 떠남, 안내 없이 끝냄"이다.
-- **[P2] 상세 `다시 분석` TIMEOUT 뒤 남은 key:** ITEM-06 key를 발급할 때의 item version과 함께 둔다. 보이는 항목의 version이 바뀌면(앞선 동작이 서버에서 실행됐을 수 있음) 다음 탭은 새 key를 쓴다. 같은 version에서의 재시도는 여전히 같은 key다. 연속 처리 카드의 key는 이번에 바꾸지 않았다.
+- **[P2] 상세 `다시 분석` TIMEOUT 뒤 남은 key:** ITEM-06 key를 발급할 때의 item version과 함께 둔다. 보이는 항목의 version이 바뀌면(앞선 동작이 서버에서 실행됐을 수 있음) 다음 탭은 새 key를 쓴다. 같은 version에서의 재시도는 여전히 같은 key다. 연속 처리 카드의 key는 이때 바꾸지 않았고, 두 번째 리뷰 반영에서 같은 규칙으로 고쳤다(아래).
 - **[P2] Android 이름·브랜드 칸 조합 중 자르기:** 편집 브랜드·이름, 상세 보완 이름, 연속 처리 보완 이름 칸이 `TextFieldValue`를 쓴다(`WLUnderlineField`에 `TextFieldValue` overload를 더함). `limitDraftText`는 IME 조합 중에는 자르지 않고, 확정된 글자만 200 code point로 자른다(C5 규칙, `WLInput`과 같음).
 - **[P2] iOS 보완 이름 칸 조합 중 자르기:** `DraftInlineField`에 `WLInputCompositionProbe`를 달았다. marked text가 있는 동안에는 자르지 않고, 조합이 끝났다는 알림에서 다시 맞춘다. 판단은 `DraftTextLimit.limited`에 모아 테스트한다.
 - **[P2] iOS 저장 대기 테스트:** `testFillPhotoKeepsTheSaveWaitingUntilThePickLands`가 사진을 고르는 중에 `saveFill()`을 불러 저장되지 않는지 확인한다. 사진이 반영된 뒤에는 저장된 항목의 `imageMediaId`가 고른 사진인지 확인한다. `HomeFlowOwner.saveFill()`의 `guard !pick.busy`를 지우면 이 테스트가 실패하는 것을 확인했다.
@@ -219,6 +219,16 @@ PR head `6b195ba`(develop `52c49ba` 위로 rebase한 뒤) 위에 고친 작업�
 
 리뷰 전(`5dd451c`) 대비 Android 311→314, shared Android host 996→997, iOS 346→347로, 더한 테스트만큼 늘었다. 실행하지 않은 것은 iOS Release build, 기기 확인, CI 수동 실행이다.
 
+### PR #29 두 번째 자동 리뷰 반영 (2026-12-06)
+
+`69955a6` 기준 재리뷰는 이전 P1 1건·P2 5건이 모두 해결됐다고 확인했고, P2 3건을 새로 냈다. 모두 맞는 지적이어서 고쳤다.
+
+- **[P2] 연속 처리 보완 카드의 재분석 key:** 상세에만 적용했던 version 묶음을 `HomeFlowPresenter`에도 적용했다. TIMEOUT 뒤 같은 카드가 새 version으로 돌아오면 다음 `다시 분석하기`는 새 key를 쓴다. 고치기 전에 `HomeFlowSavingTest.aKeptReanalyzeKeyIsNotReusedOnceTheCardMovedOn`이 옛 key를 세 번 보내 실패하는 것을 확인했다.
+- **[P2] kmp.md의 ITEM-06 key 규칙:** version 조건을 적었다.
+- **[P2] 남은 minor의 iOS 사진 무시 서술:** 지금 코드(버리고 알림)에 맞게 고쳤다.
+- **에뮬레이터 확인(2026-12-06, 새 API 36 AVD, DEBUG Fake, 실기기 아님):** 정보 보완 카드에서 사진 선택 뒤 회전, 업로드 실패(`failItem MEDIA_01`) 뒤 회전 모두 미리보기와 `다시 시도`·`되돌리기`가 남았고, 회전 뒤 `다시 시도`로 업로드가 끝났다. 회전마다 Activity가 다시 만들어진 것을 `wm_on_create_called`로 확인했다. `holdPhoto 8000` 중 `건너뛰기` 뒤 다음 카드에 사진이 붙지 않았다.
+- **검증:** `:shared:allTests` Android host 998·iOS simulator 995, `:android:testDebugUnitTest`/`testReleaseUnitTest` 314/314, 실패·skip 0. iOS XCTest·빌드는 수동 CI(`client-checks`)로 확인한다.
+
 ### 기기·시뮬레이터 확인
 
 - **Android(Pixel 5 API 30 복제 AVD, `emulator-5580`, DEBUG Fake):** ⋯ 메뉴, 편집·저장(카테고리·목적 시트), 더티 취소→버리기 확인, 목적 시트 선택·해제·새로 만들기, 회전된 EXIF JPEG 선택→업로드→DEBUG media host 표시(회전이 픽셀에 반영됨), `고른 사진 빼기`, MEDIA-01 실제 Fake 실패→`다시 시도`→저장, ITEM-04 실패(`SAVE_FAILED`)·409(`CHANGED_ELSEWHERE`, 입력한 이름 유지), 삭제·삭제 실패, 분석 중 삭제만, 정보 보완→ITEM-07로 READY, `다시 분석`→분석 중, 연속 처리 확정·보류·`변경`·ITEM-08 실패 복귀·마지막 결정 저장 중·요약, 보완 오류·사진·다시 분석·요약. C5 카드→상세→뒤로 동작을 C8 이전 `8817789`와 같은 시드로 비교해 차이가 없음을 확인했다.
@@ -257,7 +267,7 @@ Android phase A 중 구현자가 serial 없이 `./gradlew :android:installDebug`
   - 테스트: `FlowSaveTests`의 검증 오류 단언이 조건부이고, 던지기 방향→intent를 확인하는 view 테스트가 없다. DEBUG media host가 byte를 하나씩 복사한다. 6a 테스트는 구현과 함께 쓰였고 RED를 먼저 보지 않았다.
   - `저장`은 항상 활성이고 변경이 없으면 편집만 끝난다(보드에 비활성 상태 없음).
 - **TIMEOUT 뒤 실제로 저장된 요청:** 재시도가 옛 version으로 409를 받아 검토·보완 카드는 조용히 빠지고 `확정/저장 n`에 세지 않는다. 상세 편집은 자기 변경에 "다른 곳에서 바뀐 내용을 불러왔어요"를 보인다. 답변 2·3을 그대로 따른 결과이며 요약 수는 하한이다.
-- **최종 수정 뒤 남은 minor:** iOS는 Presenter가 저장·재분석 중일 때 고른 사진을 알림 없이 무시한다(Android는 알림, UI에서 사실상 닿지 않음). iOS owner 테스트 하나(`testAPickArrivingDuringReanalysisIsDroppedWithANotice`)가 시간에 기대 약하다. Android 상세 `다시 분석` pill은 draft의 PREPARING/UPLOADING을 보지 않는다(닿지 않음). 영어 Retry-After 문구가 Android `%1$d s`, iOS `%d seconds`로 다르다.
+- **최종 수정 뒤 남은 minor:** (저장·재분석 중 고른 사진은 이제 iOS도 Android처럼 버리고 알린다: 연속 처리 `HomeFlowOwner`의 `photoDropNotices`, 상세 `ItemDetailPresenterOwner`. 처음 기록한 "iOS는 알림 없이 무시"는 PR #29 두 번째 리뷰에서 바로잡았다.) iOS owner 테스트 하나(`testAPickArrivingDuringReanalysisIsDroppedWithANotice`)가 시간에 기대 약하다. Android 상세 `다시 분석` pill은 draft의 PREPARING/UPLOADING을 보지 않는다(닿지 않음). 영어 Retry-After 문구가 Android `%1$d s`, iOS `%d seconds`로 다르다.
 - **보드와 다른 점:** 정보 보완 안내는 C4 문구("상품 정보를 다 가져오지 못했어요"), `다시 분석`은 REANALYZE 허용일 때만, remaining 0의 삭제 도움말·사진 선택 메뉴·업로드·실패 overlay·마지막 결정 저장 문구·반환 카드 알림은 보드에 없는 구현 기본값이다.
 - **iOS 스크린샷**은 402×874pt, Android는 1080×2340이다. 보드 390×844와 다르다.
 

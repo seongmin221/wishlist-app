@@ -1403,6 +1403,36 @@ class HomeFlowSavingTest {
         p.close()
     }
 
+    /** PR #29 review: a key kept after TIMEOUT belongs to that card version; a newer copy of the card gets a new key. */
+    @Test
+    fun aKeptReanalyzeKeyIsNotReusedOnceTheCardMovedOn() = runTest {
+        signIn()
+        val items = place(2, HomeKind.NAME_MISSING) { it.copy(analysis = ItemAnalysis(AnalysisStatus.FAILED_RETRYABLE)) }
+        val p = presenter()
+        p.start(FILL, null)
+        advanceUntilIdle()
+        mutations.script("ITEM-06", failure(ErrorKind.TIMEOUT))
+        p.reanalyze()
+        advanceUntilIdle()
+        assertEquals(FlowNotice.REANALYZE_FAILED, p.state.value.notice)
+        val before = p.state.value.current!!.item.version
+        // The timed-out reanalysis ran on the server and failed again: the card comes back retryable at a newer version.
+        store.makeReanalyzable(items[0]).successValue()
+        p.foreground()
+        advanceUntilIdle()
+        assertEquals(items[0], p.state.value.current?.item?.id)
+        assertTrue(p.state.value.current!!.item.version > before)
+        mutations.script("ITEM-06", failure(ErrorKind.SERVER))
+        p.reanalyze()
+        advanceUntilIdle()
+        // Same card version: a retry of that action keeps its key.
+        mutations.script("ITEM-06", failure(ErrorKind.SERVER))
+        p.reanalyze()
+        advanceUntilIdle()
+        assertEquals(listOf(key(1), key(2), key(2)), mutations.calls.map { it.body })
+        p.close()
+    }
+
     @Test
     fun fillSummaryCountsSavedSkippedAndReanalyzed() = runTest {
         signIn()
