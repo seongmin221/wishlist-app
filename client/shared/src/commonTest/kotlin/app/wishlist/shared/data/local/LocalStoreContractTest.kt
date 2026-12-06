@@ -56,6 +56,20 @@ class LocalStoreContractTest {
         }
     }
 
+    @Test fun cachedUserPhotoKeepsItsMediaIdAndImageKey() = runTest {
+        withHarness { h ->
+            val a = h.session.login("A")
+            val media = "7a1c8b0e-1d52-4a4f-9a58-0b7b1f6a2c22"
+            val photo = item(2).let { it.copy(product = it.product.copy(imageUrl = "https://storage.example/signed?x=1",
+                imageSource = ValueSource.USER, imageMediaId = media)) }
+            h.store.upsertItem(a, photo).successValue()
+            h.reopen()
+            val cached = h.store.cachedItem(a, itemId).successValue()
+            assertEquals(photo, cached)
+            assertEquals("media:$media", cached?.product?.imageKey)
+        }
+    }
+
     @Test fun pending_visibility_follows_account_binding() = runTest {
         withHarness { h ->
             val unbound = "00000000-0000-0000-0000-0000000000c1"

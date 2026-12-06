@@ -112,6 +112,7 @@ internal fun DetailScaffold(
     more: (@Composable () -> Unit)? = null,
     notice: String? = null,
     refresh: DetailRefresh? = null,
+    bottom: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val c = LocalWLColors.current
@@ -120,7 +121,7 @@ internal fun DetailScaffold(
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                 Spacer(Modifier.height(detailContentTop()))
                 content()
-                Spacer(Modifier.height(if (originalUrl != null) bottomBarHeight() + WishlistTokens.Space.s20 else WishlistTokens.Space.s40))
+                Spacer(Modifier.height(if (originalUrl != null || bottom != null) bottomBarHeight() + WishlistTokens.Space.s20 else WishlistTokens.Space.s40))
             }
         }
         if (refresh != null) {
@@ -133,8 +134,23 @@ internal fun DetailScaffold(
             trailing = more?.let { { it() } },
         )
         DetailNoticeLine(notice, Modifier.align(Alignment.TopCenter))
-        if (originalUrl != null) OriginalBar(originalUrl, Modifier.align(Alignment.BottomCenter))
+        if (bottom != null) {
+            DetailBottomBar(Modifier.align(Alignment.BottomCenter)) { bottom() }
+        } else if (originalUrl != null) {
+            OriginalBar(originalUrl, Modifier.align(Alignment.BottomCenter))
+        }
     }
+}
+
+/** C8: 하단 고정 바 틀(위 12·좌우 20, 아래 [bottomBarBottomPadding], 바탕색). 편집의 취소·저장이 "원본 보기" 자리에 온다. */
+@Composable
+private fun DetailBottomBar(modifier: Modifier, content: @Composable () -> Unit) {
+    Box(
+        modifier
+            .fillMaxWidth()
+            .background(LocalWLColors.current.background)
+            .padding(start = 20.dp, end = 20.dp, top = WishlistTokens.Space.s12, bottom = bottomBarBottomPadding()),
+    ) { content() }
 }
 
 /** 하단 고정 "원본 보기": 위 12·좌우 20, 높이 56 pill 반전색, 16/700 + 바깥 링크 18(간격 8). */

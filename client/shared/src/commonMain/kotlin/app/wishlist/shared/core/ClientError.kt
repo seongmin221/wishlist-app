@@ -22,4 +22,6 @@ data class ClientError(
     val retryAfterSeconds: Long? = null,
     /** Server `details.fields` (input field names of a 422, e.g. `name`, `examples`). Empty when absent. */
     val fields: Set<String> = emptySet(),
+    /** Server `details.reason` (e.g. B6 `MEDIA_INVALID_IMAGE` reasons); null when absent. */
+    val reason: String? = null,
 )

@@ -34,7 +34,7 @@ final class DetailTextTests: XCTestCase {
             case .notFound: "detail.not.found"
             default: "detail.error.server"
             }
-            let error = ClientError(kind: kind, code: nil, requestId: nil, currentVersion: nil, retryAfterSeconds: nil, fields: [])
+            let error = ClientError(kind: kind, code: nil, requestId: nil, currentVersion: nil, retryAfterSeconds: nil, fields: [], reason: nil)
             XCTAssertEqual(DetailText.errorKey(error), expected, kind.name)
         }
     }

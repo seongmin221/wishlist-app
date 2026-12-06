@@ -16,6 +16,8 @@ func remotePhotoURL(_ raw: String?) -> URL? {
 /// 본문에서 바로 그린다(자리표시가 한 프레임 비치지 않게).
 struct ProductPhoto: View {
     let imageUrl: String?
+    /// C8: the memory cache key (`ProductSnapshot.imageKey`); nil keys by the address.
+    var imageKey: String?
     var fill = true
     var inset: CGFloat = 0
     /// The placeholder face (default card color; C7 tiles drawn on a card use a field color to stay visible).
@@ -27,7 +29,7 @@ struct ProductPhoto: View {
     var body: some View {
         GeometryReader { geo in
             let box = CGSize(width: max(0, geo.size.width - 2 * inset), height: max(0, geo.size.height - 2 * inset))
-            ProductPhotoImage(url: remotePhotoURL(imageUrl), box: box, scale: scale, fill: fill, placeholder: placeholder)
+            ProductPhotoImage(url: remotePhotoURL(imageUrl), cacheKey: imageKey, box: box, scale: scale, fill: fill, placeholder: placeholder)
                 .frame(width: geo.size.width, height: geo.size.height)
         }
         .accessibilityHidden(true)
@@ -62,9 +64,10 @@ struct DetailPhotoPlaceholder: View {
     }
 }
 
-/// 칸 하나의 사진 읽기: (주소, 픽셀 크기, 방식)이 key다.
+/// 칸 하나의 사진 읽기: (주소, cache key, 픽셀 크기, 방식)이 key다.
 private struct ProductPhotoImage<Placeholder: View>: View {
     let url: URL?
+    let cacheKey: String?
     let box: CGSize
     let scale: CGFloat
     let fill: Bool
@@ -74,15 +77,16 @@ private struct ProductPhotoImage<Placeholder: View>: View {
 
     struct LoadKey: Hashable {
         let url: URL?
+        let cacheKey: String?
         let width: Int
         let height: Int
         let fill: Bool
     }
 
     var body: some View {
-        let key = LoadKey(url: url, width: Int((box.width * scale).rounded()), height: Int((box.height * scale).rounded()), fill: fill)
+        let key = LoadKey(url: url, cacheKey: cacheKey, width: Int((box.width * scale).rounded()), height: Int((box.height * scale).rounded()), fill: fill)
         let image = loaded.flatMap { $0.key == key ? $0.image : nil }
-            ?? url.flatMap { RemoteImageLoader.shared.cached(for: $0, frame: box, scale: scale, fill: fill) }
+            ?? url.flatMap { RemoteImageLoader.shared.cached(for: $0, frame: box, scale: scale, fill: fill, cacheKey: cacheKey) }
         ZStack {
             if let image {
                 if fill {
@@ -98,7 +102,7 @@ private struct ProductPhotoImage<Placeholder: View>: View {
         }
         .task(id: key) {
             guard let url, key.width > 0, key.height > 0, image == nil else { return }
-            if let result = await RemoteImageLoader.shared.image(for: url, frame: box, scale: scale, fill: fill), !Task.isCancelled {
+            if let result = await RemoteImageLoader.shared.image(for: url, frame: box, scale: scale, fill: fill, cacheKey: cacheKey), !Task.isCancelled {
                 loaded = (key, result)
             }
         }

@@ -70,8 +70,20 @@ internal fun OverlayHostState.showPurposeCreate(form: PurposeFormPresenter, disc
     }
 }
 
+/**
+ * The create form body. Its own sheet by default; C8's purpose sheet shows it as an in-sheet page: [onBack]
+ * (취소 and the [header]'s back) returns to the list instead of closing, [closeDiscard] asks before the
+ * header's close; a create closes the sheet and hands the purpose to [onCreated] either way.
+ */
 @Composable
-private fun PurposeCreateForm(form: PurposeFormPresenter, discard: WLDialogSpec, onCreated: (PurposeDetail) -> Unit) {
+internal fun PurposeCreateForm(
+    form: PurposeFormPresenter,
+    discard: WLDialogSpec,
+    onCreated: (PurposeDetail) -> Unit,
+    onBack: (() -> Unit)? = null,
+    closeDiscard: WLDialogSpec? = null,
+    header: (@Composable (requestBack: () -> Unit, requestClose: () -> Unit) -> Unit)? = null,
+) {
     val overlay = LocalOverlayHostState.current
     val state by form.state.collectAsState()
     val fields = rememberPurposeFields(form)
@@ -81,14 +93,22 @@ private fun PurposeCreateForm(form: PurposeFormPresenter, discard: WLDialogSpec,
     }
     val close = {
         when (purposeFormDismiss(form.state.value)) {
-            SheetDismiss.Allow -> overlay.dismiss()
+            SheetDismiss.Allow -> onBack?.invoke() ?: overlay.dismiss()
             SheetDismiss.Confirm -> overlay.showDialog(discard)
             SheetDismiss.Block -> false
         }
         Unit
     }
+    val closeSheet = {
+        when (purposeFormDismiss(form.state.value)) {
+            SheetDismiss.Allow -> overlay.dismiss()
+            SheetDismiss.Confirm -> overlay.showDialog(closeDiscard ?: discard)
+            SheetDismiss.Block -> false
+        }
+        Unit
+    }
     WLSheetBody(
-        header = { WLSheetHeader(stringResource(R.string.purpose_create), onClose = close) },
+        header = { header?.invoke(close, closeSheet) ?: WLSheetHeader(stringResource(R.string.purpose_create), onClose = close) },
         footer = {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 WLButton(stringResource(R.string.dialog_cancel), WLButtonKind.Secondary, close, Modifier.weight(1f), enabled = !state.submitting)

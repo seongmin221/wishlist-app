@@ -58,6 +58,7 @@ import app.wishlist.android.navigation.PhotoHandoff
 import app.wishlist.android.designsystem.WishlistTokens.Motion
 import app.wishlist.android.navigation.photoCorner
 import app.wishlist.android.navigation.wlSharedPhoto
+import app.wishlist.android.feature.detail.withCacheKey
 import coil3.Image
 import coil3.SingletonImageLoader
 import coil3.compose.asPainter
@@ -78,9 +79,9 @@ import coil3.size.Scale
 internal class CategoryPhotoBook(private val context: Context, private val sizes: PhotoMeasurements) {
     private val gate = PhotoRequestGate()
 
-    fun request(url: String, columnWidthPx: Int): ImageRequest {
+    fun request(url: String, columnWidthPx: Int, cacheKey: String? = null): ImageRequest {
         val (w, h) = PhotoPagePlanner.decodeBox(columnWidthPx)
-        return ImageRequest.Builder(context).data(url).size(w, h).scale(Scale.FIT).precision(Precision.EXACT).build()
+        return ImageRequest.Builder(context).data(url).withCacheKey(cacheKey).size(w, h).scale(Scale.FIT).precision(Precision.EXACT).build()
     }
 
     /** The known sizes of [items]' current photos (a size read from a replaced photo URL is left out). */
@@ -95,7 +96,7 @@ internal class CategoryPhotoBook(private val context: Context, private val sizes
             sizes.finish(item.id, token, PhotoPagePlanner.Photo.Failed)
             return
         }
-        val result = gate.run { SingletonImageLoader.get(context).execute(request(url, columnWidthPx)) }
+        val result = gate.run { SingletonImageLoader.get(context).execute(request(url, columnWidthPx, item.product.imageKey)) }
         sizes.finish(item.id, token, (result as? SuccessResult)?.image?.let { PhotoPagePlanner.Photo.Sized(it.width, it.height) }
             ?: PhotoPagePlanner.Photo.Failed)
     }

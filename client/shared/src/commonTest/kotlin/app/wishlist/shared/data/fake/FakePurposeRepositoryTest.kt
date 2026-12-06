@@ -61,6 +61,20 @@ internal abstract class PurposeRepositoryContractTest {
         assertEquals(2, error.currentVersion)
     }
 
+    @Test fun optionsListEveryActivePurposeInActivityOrderWithUiKeys() = runTest {
+        assertEquals(emptyList(), repo.options().successValue())
+        val a = repo.create(command, key()).successValue().purpose
+        now += 1.seconds
+        val b = repo.create(PurposeCommand("여행", null, "mustard", "plane"), key()).successValue().purpose
+        repo.update(a.id, 1, PurposePatch(name = "편집")).successValue()
+        assertEquals(listOf(PurposeOption(b.id, "여행", "mustard", "plane", 1), PurposeOption(a.id, "편집", "coral", "music", 2)),
+            repo.options().successValue())
+        session.changeAccount("B")
+        assertEquals(emptyList(), repo.options().successValue())
+        session.changeAccount(null)
+        assertEquals(ErrorKind.UNAUTHENTICATED, repo.options().error().kind)
+    }
+
     @Test fun receiptRateAndThirtyPurposeLimit() = runTest {
         val receiptKey = key()
         repo.create(command, receiptKey).successValue()

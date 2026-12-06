@@ -158,3 +158,13 @@ C6 PR #23 후속에서 목적 편집 취소·버리기는 폼의 `recoveredDetai
 - **목록 사진 배치 보존(`CategoryGridState`·`CategoryGridHolder`):** 지금 배치(`PhotoGridLayout`: 페이지·배치 비율)와 사진 크기(`PhotoMeasurements`, 사진 URL별)를 목록 칸의 ViewModelStore에 둔다. 상세가 열린 동안 목록은 composition을 떠나므로 `remember`에 두면 돌아올 때 memory cache가 비어 있으면 skeleton부터 다시 배치해 스크롤 위치(D3·C7 anchor)와 사진이 돌아갈 카드를 잃었다(PR B 기기 확인에서 발견). 다시 시작(새로고침·사진 URL 변경)은 PR A 리뷰 규칙대로 `PhotoGridLayout`을 통째로 바꾸고, 이전 배치의 작업은 새 배치를 건드리지 못한다. 2026-10-27 develop 통합에서 PR B의 자체 배치 클래스를 이 구조로 바꿨다. 목적 상세 후보 목록(C6)도 같은 `CategoryGrid`라 함께 적용된다.
 - **DEBUG:** launch extra `--ez wl.debug.clearImageMemory true`는 카드를 누를 때·상세가 뒤로 떠나기 시작할 때 Coil memory cache를 비운다(`PhotoTransitionDebug`). logcat `WishlistImages`가 로더 요청(`start`)과 fetch(`fetch`, cache에 없어 받거나 만듦)를 따로 적는다.
 - **남은 점:** 에뮬레이터 API 30에는 predictive back이 없어 끌어서 뒤로·취소는 기기에서 보지 못했다(`PredictiveBackHandler` seek 경로는 slide와 같다). 120개 목록에서 돌아올 때(사진·slide 모두) 목록 재구성으로 에뮬레이터 DEBUG 빌드 프레임이 느리다(PR A부터, 성능 기록).
+
+## 상품 편집·보완·삭제·사진·연속 처리 저장 (C8)
+
+- **상세:** `feature/edit`(`ItemEditHost`·`EditParts`·`EditFields`·`EditDialogs`·`FillContent`·`PurposeSheet`·`PickerSheets`·`EditText`). ⋯ `WLMenu`(분석 중은 삭제만), 그 자리 편집(`WLUnderlineField`, 200 code point 입력 제한), 정보 보완 보기·편집, 변경 버리기 확인, 삭제 확인(`WLDialogSpec`에 `titleAction`·`body`·`confirmState`·`keepOpenOnConfirm`·`dismissBlocked`; 삭제 중에는 뒤로가기·스크림으로 닫히지 않음), 목적 시트(같은 시트에서 C6 만들기 폼). 알림은 기존 짧은 알림 줄이고 `consumeNotice()`로 소비한다.
+- **사진:** `PickVisualMedia`(이미지만) → `PhotoEncoder`(백그라운드, EXIF를 픽셀에 반영, 긴 변 ≤ 2048, JPEG 85→60) → `pickPhoto`/`pickFillPhoto`. 순수 계산 `PhotoEncoding`. 기기 미리보기와 업로드·실패 표시는 `EditPhoto`. `PhotoPicks.waiting`이 인코딩부터 draft에 새 token이 보일 때까지 `저장`·`저장하고 다음`·`다시 분석하기`를 잠그고, Presenter가 받지 않은 pick은 대기를 끝내고 "사진을 올리지 못했어요"를 보인다. 디코드 OOM도 "이 사진을 열 수 없어요"다.
+- **이미지 key:** Coil은 **`diskCacheKey`만** `product.imageKey`로 둔다. 메모리 key는 URL + 크기 그대로라 C5 카드·상세 전환이 유지된다([QA-CLI-020](../../learning/client/q-and-a/QA-CLI-020-image-memory-key-keeps-size.md)). C5 handoff는 URL에 묶인 그대로다.
+- **연속 처리:** 던지기 시작에 `confirm()`/`defer()`(C7 모션·시간 그대로), `변경`은 C5 카테고리 시트·목적 시트(연 카드의 id를 기억해 맨 앞 카드가 바뀌었으면 결과를 버림), 카드는 `draft`를 위에 얹어 그리며 사용자가 바꾼 필드의 AI 안내 줄은 뺀다. 마지막 결정 저장 중·반환 카드·409 안내 문구, 보완 카드 입력·`저장하고 다음`·`다시 분석하기`. 문구는 `edit_strings.xml`·`home_flow_strings.xml`.
+- **DEBUG:** `DebugSeedImages.MediaFetcher`가 `media.wishlist.invalid`를 `fakeMediaBytes`로 응답한다(debug source set만). `DebugBroadcasts`(`editItem`·`failItem`·`holdPhoto`·`openItem`·`reanalyzable`·`delayReview`). 에뮬레이터 API 30이라 실제 Photo Picker는 DocumentsUI 대체였다.
+
+[구현·검증](../../history/architecture/client/c8-item-mutations-implementation-2026-10-27.md) · [화면](../../history/architecture/client/c8-shots/INDEX.md).

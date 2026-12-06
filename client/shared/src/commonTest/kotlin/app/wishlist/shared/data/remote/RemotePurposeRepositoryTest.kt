@@ -76,4 +76,43 @@ class RemotePurposeRepositoryTest {
         assertEquals(setOf("iconKey"), repo.update(PURPOSE_ID, 1, PurposePatch(iconKey = "unknown")).error().fields)
         assertTrue(engine.requestHistory.isEmpty())
     }
+
+    @Test fun optionsReadSelectPagesUntilTheLastCursorKeepingUnknownKeys() = runTest {
+        val session = MutableAuthSession(); session.changeAccount("A")
+        val first = "00000000-0000-4000-8000-0000000000A1"
+        val second = "00000000-0000-4000-8000-0000000000a2"
+        fun page(id: String, color: String, next: String?) = """{"projection":"SELECT","purposes":[{"id":"$id","name":"목적 $color","colorKey":"$color",
+            "iconKey":"MUSIC","version":3}],"nextCursor":${next?.let { "\"$it\"" } ?: "null"},"activeCount":2,"purposeLimit":30,
+            "archiveSummary":{"count":0,"recentTitles":[]}}"""
+        val engine = MockEngine { request ->
+            if (request.url.parameters["cursor"] == null) json(HttpStatusCode.OK, page(first, "CORAL", "c/1?#"))
+            else json(HttpStatusCode.OK, page(second, "NEON", null))
+        }
+        val repo = RemotePurposeRepository(session, purposeTransport(session, engine))
+        assertEquals(listOf(PurposeOption(first.lowercase(), "목적 CORAL", "coral", "music", 3), PurposeOption(second, "목적 NEON", "NEON", "music", 3)),
+            repo.options().successValue())
+        val (one, two) = engine.requestHistory
+        assertEquals("/v1/purposes", one.url.encodedPath)
+        assertEquals("projection=SELECT&limit=30", one.url.encodedQuery)
+        assertEquals(setOf("projection", "limit", "cursor"), two.url.parameters.names())
+        assertEquals("c/1?#", two.url.parameters["cursor"])
+        assertEquals("SELECT" to "30", two.url.parameters["projection"] to two.url.parameters["limit"])
+        engine.close()
+    }
+
+    @Test fun malformedOrLoopingSelectPagesAreInvalidResponses() = runTest {
+        val session = MutableAuthSession(); session.changeAccount("A")
+        var body = ""
+        val engine = MockEngine { json(HttpStatusCode.OK, body) }
+        val repo = RemotePurposeRepository(session, purposeTransport(session, engine))
+        val row = """{"id":"00000000-0000-4000-8000-0000000000a1","name":"n","colorKey":"CORAL","iconKey":"MUSIC","version":1}"""
+        listOf(
+            """{"projection":"SUMMARY","purposes":[],"nextCursor":null}""",
+            """{"projection":"SELECT","purposes":[{"id":"x","name":"n","colorKey":"CORAL","iconKey":"MUSIC","version":1}],"nextCursor":null}""",
+            """{"projection":"SELECT","purposes":[${row.replace("\"version\":1", "\"version\":0")}],"nextCursor":null}""",
+            """{"projection":"SELECT","purposes":[$row],"nextCursor":5}""",
+            """{"projection":"SELECT","purposes":[$row],"nextCursor":"same"}""",
+        ).forEach { body = it; assertEquals(ErrorKind.INVALID_RESPONSE, repo.options().error().kind, it) }
+        engine.close()
+    }
 }

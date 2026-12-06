@@ -32,7 +32,7 @@ final class CategoryInteropTests: XCTestCase {
         let runtime = await SharedTestRuntime.readyDebug()
         defer { runtime.close() }
         let error = ClientError(kind: .validation, code: "INVALID_CATEGORY_INPUT", requestId: nil, currentVersion: nil,
-                                retryAfterSeconds: nil, fields: ["name", "examples"])
+                                retryAfterSeconds: nil, fields: ["name", "examples"], reason: nil)
         let fields: Set<String> = error.fields
         XCTAssertEqual(fields, ["name", "examples"])
 

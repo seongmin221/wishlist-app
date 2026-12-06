@@ -28,7 +28,9 @@ internal class ScriptedPurposes : PurposeRepository {
     val keys = mutableListOf<String>()
     val commands = mutableListOf<PurposeCommand>()
     val patches = mutableListOf<Triple<String, Int, PurposePatch>>()
+    val options = Script<List<PurposeOption>> { ok(listOf(PurposeOption("p", "목적", "coral", "heart", 1))) }
     override suspend fun summary() = summaries.next(Unit)
+    override suspend fun options() = options.next(Unit)
     override suspend fun detail(id: String) = details.next(id)
     override suspend fun create(command: PurposeCommand, idempotencyKey: String): ClientResult<PurposeCreated> {
         commands += command; keys += idempotencyKey

@@ -1,6 +1,7 @@
 import Observation
 import Shared
 import SwiftUI
+import UIKit
 
 /// Lifetime owner of one shared `ItemDetailPresenter` (no UI). It collects the Presenter's
 /// thread-safe state in a main-actor task and republishes the concrete item/error/loading for
@@ -18,6 +19,25 @@ final class ItemDetailPresenterOwner {
     private(set) var loading = false
     /// Bumped once per failed refresh while an item is shown; the screen shows the short notice on each change.
     private(set) var refreshNotices = 0
+    /// The whole Presenter state (C8 edit, delete and notice fields; `item`/`error`/`loading` above stay the C4 axes).
+    private(set) var state: ItemDetailState = .companion.Initial
+    /// C8: the picked photo's local preview while the draft holds that pick (`PhotoPicking`).
+    var pickedPreview: UIImage?
+    /// C8: a pick the Presenter does not hold yet (encoding, or sent and not in the draft): 저장 and 사진 변경 wait.
+    var pick = PhotoPickTracker()
+    /// The preview before the pending pick, put back if that pick never lands.
+    @ObservationIgnored var previewBeforePick: UIImage?
+    /// The previews of the picks this edit's draft held: 되돌리기 to an earlier pick shows its photo again.
+    @ObservationIgnored private var previews = PickedPreviews<UIImage>()
+    /// Bumped when a pick was dropped (a save ran or started without it); the screen says so.
+    private(set) var photoDropNotices = 0
+    /// C8: a local pick is still on its way to the draft.
+    var photoBusy: Bool { pick.busy }
+    /// C8: the photo picker is up (any edit view may ask for it; `DetailEditHost` presents it).
+    var photoPickerShown = false
+    /// C8: the user pressed 삭제 in the open confirmation (`DetailEditHost` resets it when one opens): an
+    /// ACTION_FAILED before that is the deletion-impact read failing (Android `DeleteConfirmed`).
+    @ObservationIgnored var deleteConfirmed = false
     /// A state other than Initial was seen (the first load started), so a later Initial means the account moved on.
     @ObservationIgnored private(set) var seenWork = false
 
@@ -30,7 +50,7 @@ final class ItemDetailPresenterOwner {
     }()
 
     // Read from the nonisolated deinit; both are safe from any thread (Task / Kotlin close).
-    @ObservationIgnored private nonisolated(unsafe) let presenter: ItemDetailPresenter
+    @ObservationIgnored nonisolated(unsafe) let presenter: ItemDetailPresenter
     @ObservationIgnored private nonisolated(unsafe) var collection: Task<Void, Never>?
 
     init(presenter: ItemDetailPresenter) {
@@ -106,6 +126,9 @@ final class ItemDetailPresenterOwner {
         return true
     }
 
+    /// A chosen photo did not go with the edit (a save started first): the screen says so.
+    func noteDroppedPick() { photoDropNotices += 1 }
+
     /// Idempotent: stops collecting and closes the Presenter; later intents are ignored.
     func close() {
         collection?.cancel()
@@ -123,6 +146,21 @@ final class ItemDetailPresenterOwner {
         item = state.item
         error = state.error
         loading = state.loading
+        self.state = state
+        let token = (state.draft?.photo as? PhotoDraftPicked)?.token
+        switch pick.observe(editing: state.draft != nil, token: token, saving: state.saving, reanalyzing: state.reanalyzing) {
+        case .dropped:
+            pickedPreview = previewBeforePick
+            photoDropNotices += 1
+        case .none, .landed, .ended:
+            break
+        }
+        // The preview belongs to the pick the draft holds: a revert shows the earlier pick's again (or none for the
+        // photo before any pick); a discard or a saved edit drops it.
+        if !pick.busy {
+            let shown = previews.follow(token: token, shown: pickedPreview)
+            if shown !== pickedPreview { pickedPreview = shown }
+        }
         if takeRefreshNotice(item: state.item, loading: state.loading, error: state.error) { refreshNotices += 1 }
     }
 }

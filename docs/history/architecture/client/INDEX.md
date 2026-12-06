@@ -37,3 +37,4 @@
 
 - [C6 목적 화면 구현 (2026-10-24)](c6-purpose-implementation-2026-10-24.md) — PUR 계약·Presenter·양 플랫폼 머리 시트·검증, #21 병합/#22 미병합 경계
 - [C7 홈·연속 처리·목록 anchor 구현 (2026-10-24)](c7-home-review-flow-implementation-2026-10-24.md) — HOME-01/02·window 계약, 임시 넘김/건너뛰기만, Ruling 1~9, 검증 건수, #22 겹침 파일 · [화면](c7-shots/INDEX.md)
+- [C8 상품 변경 흐름 구현 (2026-10-27)](c8-item-mutations-implementation-2026-10-27.md) — ITEM-04~08·MEDIA-01/02·PUR-01 SELECT, 편집·보완·삭제·사진·확정/보류 저장, ITEM 번호 정정, 구현 판단, 미검증·한계, adb 사고 기록 · [화면](c8-shots/INDEX.md)

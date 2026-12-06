@@ -1,13 +1,14 @@
 import Shared
 import SwiftUI
 
-/// FHomeReviewFlow card stack (motion.md §4). 확정 throws right, 보류 left, by button or drag; in C7 both are
-/// a temporary pass (`onPass`, nothing saved).
+/// FHomeReviewFlow card stack (motion.md §4). 확정 throws right, 보류 left, by button or drag. C8: the throw
+/// start calls `onThrow(+1)` → `confirm()` / `onThrow(-1)` → `defer()` (ITEM-08 with the card draft, saved
+/// behind the motion; a failure brings the card back to the front).
 ///
 /// - Throw: the leaving card is its own layer, `translateX → ±480`, `rotate → ±16°` around (50%, 90%) in
 ///   340 `throw` (a released drag continues for the part left). The stack under it is already the next one
 ///   (front = the first upcoming card) and rises `scale .94 → 1`, `translateY 14 → 0`, 40 later, 300 `emphasized`.
-///   `onPass` runs when the throw starts (Ruling 10, Android too: "n / 전체" moves at once); until the Presenter
+///   `onThrow` runs when the throw starts (Ruling 10, Android too: "n / 전체" moves at once); until the Presenter
 ///   moves on, the leaving id stands for its card. The leaving card (`leaving`, owned by the flow screen so it
 ///   outlives the last pass's switch to the summary) is cleared when its exit animation ends.
 /// - Drag: `translateX(dx)`, `rotate(dx / W × 16°)`; release follows `CardThrowMath.decide`, else 250 `emphasized` back.
@@ -15,7 +16,11 @@ import SwiftUI
 struct ReviewCardStack: View {
     let state: HomeFlowState
     @Binding var leaving: Leaving?
-    let onPass: () -> Void
+    /// +1 확정, -1 보류, at the throw start.
+    let onThrow: (CGFloat) -> Void
+    /// The front card's `변경` buttons (category picker / purpose sheet over the card draft).
+    var onChangeCategory: (HomeFlowCard) -> Void = { _ in }
+    var onChangePurpose: (HomeFlowCard) -> Void = { _ in }
 
     @Environment(\.wlColors) private var c
     @Environment(\.colorScheme) private var scheme
@@ -89,7 +94,9 @@ struct ReviewCardStack: View {
                     .padding(.init(top: 8, leading: 2, bottom: -2, trailing: 2))
                     .rotationEffect(.degrees(-2.5))
             }
-            ReviewCard(item: front.item)
+            ReviewCard(card: front,
+                       onChangeCategory: front.item.id == state.current?.item.id ? { onChangeCategory(front) } : nil,
+                       onChangePurpose: front.item.id == state.current?.item.id ? { onChangePurpose(front) } : nil)
                 // Board `translateX(dx) rotate(θ)` with origin 50% 90%: rotate about the card, then move it.
                 .rotationEffect(.degrees(CardThrowMath.rotation(dx: dragX, width: width)), anchor: ReviewStackModel.pivot)
                 .offset(x: dragX)
@@ -120,7 +127,7 @@ struct ReviewCardStack: View {
         // A foreground rebuild may already have replaced the card the user saw: pass only that one.
         guard ReviewStackModel.shouldPass(currentID: shown.id, leavingID: card.item.id) else { return }
         let start = dragX
-        onPass()
+        onThrow(direction)
         if reduceMotion {
             dragX = 0
             return
@@ -138,7 +145,6 @@ struct ReviewCardStack: View {
     private var hints: some View {
         VStack(spacing: WishlistTokens.Space.s4) {
             WLText(String(localized: "flow.review.hint"), WLTextStyle.body.resized(13), color: c.textSecondary, alignment: .center)
-            WLText(String(localized: "flow.review.notice"), WLTextStyle.body.resized(13), color: c.textSecondary, alignment: .center)
         }
         .frame(maxWidth: .infinity)
         .padding(.bottom, WishlistTokens.Space.s12)
@@ -199,7 +205,7 @@ private struct LeavingCard: View {
 
     var body: some View {
         let startRotation = CardThrowMath.rotation(dx: leaving.startDx, width: width)
-        ReviewCard(item: leaving.card.item)
+        ReviewCard(card: leaving.card)
             .rotationEffect(.degrees(rotation ?? startRotation), anchor: ReviewStackModel.pivot)
             .offset(x: x ?? leaving.startDx)
             .allowsHitTesting(false)
@@ -217,19 +223,25 @@ private struct LeavingCard: View {
 }
 
 /// The front card face (board article): photo 1:1 r20 (inset 32), name 18/700 one line, price 20/700,
-/// category and purpose rows (`변경` disabled until C8), and the AI line (the duplicate line is C10).
+/// category and purpose rows with `변경` (C8: the card draft over the item; purpose cleared = 목적 미지정),
+/// and the AI line without the fields the draft changed (the duplicate line is C10). Without actions (the leaving card) `변경` is inert.
 struct ReviewCard: View {
-    let item: WishlistItem
+    let card: HomeFlowCard
+    var onChangeCategory: (() -> Void)?
+    var onChangePurpose: (() -> Void)?
 
     @Environment(\.wlColors) private var c
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: WishlistTokens.Radius.l, style: .continuous)
+        let item = card.item
+        let category = FlowSaveText.category(card)
+        let purpose = FlowSaveText.purpose(card)
         VStack(alignment: .leading, spacing: WishlistTokens.Space.s12) {
             Color.clear
                 .aspectRatio(1, contentMode: .fit)
                 .frame(maxWidth: .infinity)
-                .overlay { ProductPhoto(imageUrl: item.product.imageUrl, fill: false, inset: 32, placeholderColor: c.photo) }
+                .overlay { ProductPhoto(imageUrl: item.product.imageUrl, imageKey: item.product.imageKey, fill: false, inset: 32, placeholderColor: c.photo) }
                 .background(c.photo, in: RoundedRectangle(cornerRadius: WishlistTokens.Radius.m, style: .continuous))
                 .clipShape(RoundedRectangle(cornerRadius: WishlistTokens.Radius.m, style: .continuous))
                 .layoutPriority(-1)
@@ -240,17 +252,17 @@ struct ReviewCard: View {
             }
             .padding(.horizontal, WishlistTokens.Space.s4)
             VStack(spacing: 6) {
-                ReviewRow(label: String(localized: "flow.review.category")) {
-                    if let name = item.category.name {
+                ReviewRow(label: String(localized: "flow.review.category"), onChange: onChangeCategory) {
+                    if let name = category?.name {
                         WLText(name, WLTextStyle.bodyBold.resized(15), maxLines: 1)
                     } else {
                         WLText(String(localized: "flow.review.category.none"), WLTextStyle.bodyBold.resized(15), color: c.textSecondary, maxLines: 1)
                     }
                 }
-                ReviewRow(label: String(localized: "flow.review.purpose")) {
-                    if let name = item.purpose.name {
+                ReviewRow(label: String(localized: "flow.review.purpose"), onChange: onChangePurpose) {
+                    if let purpose, let name = purpose.name {
                         HStack(spacing: WishlistTokens.Space.s8) {
-                            PurposeColorDot(colorKey: item.purpose.colorKey)
+                            PurposeColorDot(colorKey: purpose.colorKey)
                             WLText(name, WLTextStyle.bodyBold.resized(15), maxLines: 1)
                         }
                     } else {
@@ -259,7 +271,7 @@ struct ReviewCard: View {
                 }
             }
             HStack {
-                if let key = HomeTodoText.aiLineKey(category: item.category.source, purpose: item.purpose.source) {
+                if let key = FlowSaveText.aiLineKey(card) {
                     WLText(String(localized: String.LocalizationValue(key)), WLTextStyle.body.resized(13, lineHeight: 13 * 1.4), color: c.textSecondary)
                         .padding(.horizontal, WishlistTokens.Space.s4)
                 }
@@ -274,9 +286,10 @@ struct ReviewCard: View {
     }
 }
 
-/// A sheetField row: label 13 (min 52) · value 15/700 · `변경` 14 (disabled, C8).
+/// A sheetField row: label 13 (min 52) · value 15/700 · `변경` 14 (opens the picker; inert without an action).
 private struct ReviewRow<Value: View>: View {
     let label: String
+    let onChange: (() -> Void)?
     @ViewBuilder var value: () -> Value
 
     @Environment(\.wlColors) private var c
@@ -286,20 +299,21 @@ private struct ReviewRow<Value: View>: View {
             WLText(label, WLTextStyle.body.resized(13), color: c.textSecondary, maxLines: 1)
                 .frame(minWidth: 52, alignment: .leading)
             value().frame(maxWidth: .infinity, alignment: .leading)
-            Button {} label: {
+                .accessibilityElement(children: .combine)
+            Button { onChange?() } label: {
                 WLText(String(localized: "flow.review.change"), WLTextStyle.body, color: c.textSecondary, maxLines: 1)
                     .padding(.horizontal, WishlistTokens.Space.s12)
                     .frame(minHeight: WishlistTokens.Space.minTouch)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(true)
-            .opacity(wlDisabledOpacity)
+            .accessibilityLabel("\(label) \(String(localized: "flow.review.change"))")
         }
         .padding(.leading, 14)
         .padding(.trailing, WishlistTokens.Space.s4)
         .frame(minHeight: WishlistTokens.Space.minTouch)
         .background(c.sheetField, in: RoundedRectangle(cornerRadius: WishlistTokens.Radius.s, style: .continuous))
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 }
 

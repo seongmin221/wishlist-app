@@ -29,7 +29,17 @@ internal data class WishlistItemDto(
     val manualCompletionAt: String? = null,
     val allowedActions: List<String> = emptyList(),
     val clientCreatedAt: String? = null,
+    /** B7: single-item responses only (absent on list/home cards). */
+    val deletionImpact: DeletionImpactDto? = null,
 )
+
+/** B7 `deletionImpact`; `{"purpose": null}` when the item has no purpose. */
+@Serializable
+internal data class DeletionImpactDto(val purpose: PurposeImpactDto?)
+
+/** Counts stay raw so a quoted number is rejected like [WishlistItemDto.version]. */
+@Serializable
+internal data class PurposeImpactDto(val id: String, val name: String, val candidateCount: JsonElement, val remainingCount: JsonElement)
 
 @Serializable
 internal data class ProductDto(
@@ -42,6 +52,8 @@ internal data class ProductDto(
     val metadataCheckedAt: String? = null,
     val nameSource: String? = null,
     val imageSource: String? = null,
+    /** B6: the user photo's media ID, the stable image cache key. */
+    val imageMediaId: String? = null,
 )
 
 @Serializable

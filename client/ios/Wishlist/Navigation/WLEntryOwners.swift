@@ -102,6 +102,9 @@ final class WLEntryOwners {
 
     func purposeForm() -> PurposeFormOwner { PurposeFormOwner(presenter: purposeFactories.form()) }
 
+    /// A new purpose picker owner for one sheet (C8); the sheet closes it when it goes away.
+    func purposePicker() -> PurposePickerOwner { PurposePickerOwner(presenter: purposeFactories.picker()) }
+
     /// The category tab root's owner (the root entry is never removed, so it lives with the app).
     func categoryHome(_ entryId: Int) -> CategoryHomeOwner {
         if let owner = categoryHomes[entryId] { return owner }

@@ -361,6 +361,7 @@ private fun WishlistItem.toRow(account: String) = Item_cache(
     allowed_actions = allowedActions.map { it.name }.sorted().joinToString(","),
     client_created_at = clientCreatedAtIso,
     purpose_name = purpose.name, purpose_color_key = purpose.colorKey, purpose_icon_key = purpose.iconKey,
+    product_image_media_id = product.imageMediaId,
 )
 
 private fun Item_cache.decodeOrNull(): WishlistItem? =
@@ -375,6 +376,7 @@ private fun Item_cache.toModel() = WishlistItem(
         metadataCheckedAt = product_metadata_checked_at?.let(Instant::parse),
         nameSource = product_name_source?.let(ValueSource::valueOf),
         imageSource = product_image_source?.let(ValueSource::valueOf),
+        imageMediaId = product_image_media_id,
     ),
     category = ItemCategory(
         id = category_id, source = category_source?.let(ValueSource::valueOf),

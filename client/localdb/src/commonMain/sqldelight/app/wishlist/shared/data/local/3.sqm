@@ -1,0 +1,4 @@
+-- v3 -> v4 (C8). The user photo's media ID (B6) is cached so a cached item keeps its stable image key
+-- (`media:{id}`) instead of the signed URL, which changes between responses. ALTER appends the column, so
+-- Wishlist.sq lists it last.
+ALTER TABLE item_cache ADD COLUMN product_image_media_id TEXT;

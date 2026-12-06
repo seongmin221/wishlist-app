@@ -65,17 +65,25 @@ abstract class SessionLane internal constructor(
     internal fun <T> request(call: suspend () -> ClientResult<T>, publish: (ClientResult<T>) -> Unit): Job {
         val snapshot = observed
         return scope.launch {
-            val result = try {
-                withContext(dispatcher) { call() }
-            } catch (e: CancellationException) {
-                currentCoroutineContext().ensureActive() // a real cancel propagates
-                ClientResult.Failure(ClientError(ErrorKind.UNAVAILABLE, CATEGORY_STEP_FAILURE))
-            }
-            session.withCurrent(snapshot) {
-                // The lane is single-threaded: nothing can cancel this job between the check and the publish.
-                if (currentCoroutineContext().isActive) publish(result)
-                ClientResult.Success(Unit)
-            }
+            val result = step(call)
+            commit(snapshot) { publish(result) }
+        }
+    }
+
+    /** A repository step on the dispatcher; a stray cancellation while still active becomes UNAVAILABLE. */
+    internal suspend fun <T> step(call: suspend () -> ClientResult<T>): ClientResult<T> = try {
+        withContext(dispatcher) { call() }
+    } catch (e: CancellationException) {
+        currentCoroutineContext().ensureActive() // a real cancel propagates
+        ClientResult.Failure(ClientError(ErrorKind.UNAVAILABLE, CATEGORY_STEP_FAILURE))
+    }
+
+    /** Runs [publish] on the lane inside the session gate of [snapshot], only while the calling job is active. */
+    internal suspend fun commit(snapshot: SessionSnapshot, publish: () -> Unit) {
+        session.withCurrent(snapshot) {
+            // The lane is single-threaded: nothing can cancel this job between the check and the publish.
+            if (currentCoroutineContext().isActive) publish()
+            ClientResult.Success(Unit)
         }
     }
 

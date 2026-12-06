@@ -36,8 +36,10 @@ internal object ApiErrorMapper {
             code = code,
             requestId = requestId,
             currentVersion = currentVersion(code, envelope),
-            retryAfterSeconds = if (status == 429) retryAfterSeconds(response) else null,
+            // 429 limits and 503 MEDIA_BUSY both tell the client when to try again.
+            retryAfterSeconds = if (status == 429 || status == 503) retryAfterSeconds(response) else null,
             fields = fields(envelope),
+            reason = (envelope?.get("details") as? JsonObject)?.get("reason").stringOrNull(),
         )
     }
 
@@ -53,7 +55,9 @@ internal object ApiErrorMapper {
     private fun kindOf(status: Int): ErrorKind = when (status) {
         401 -> ErrorKind.UNAUTHENTICATED
         404 -> ErrorKind.NOT_FOUND
-        409 -> ErrorKind.CONFLICT
+        // 410 (B6 expired upload intent) joins CONFLICT: ErrorKind stays closed for Swift's exhaustive
+        // switches, and the code (e.g. MEDIA_UPLOAD_EXPIRED) tells the two apart.
+        409, 410 -> ErrorKind.CONFLICT
         400, 422 -> ErrorKind.VALIDATION
         429 -> ErrorKind.RATE_LIMITED
         in 500..599 -> ErrorKind.SERVER
@@ -70,10 +74,9 @@ internal object ApiErrorMapper {
     }
 
     /**
-     * `error.details.currentVersion` (JSON number, nullable) is fixed by the item state API
-     * contract. CONTRACT-PENDING(ITEM-04/ITEM-07/ITEM-08): which follow-up mutation error codes
-     * carry it is not fixed yet, so it is read generically for every code except the B1
-     * IDEMPOTENCY_KEY_REUSED, which never has one.
+     * `error.details.currentVersion` (JSON number). B7 fixes it on WISHLIST_ITEM_VERSION_CONFLICT and
+     * WISHLIST_ITEM_STATE_CONFLICT (and B2/B3 on their version conflicts); it is read generically for
+     * every code except IDEMPOTENCY_KEY_REUSED, which never has one.
      */
     private fun currentVersion(code: String?, envelope: JsonObject?): Int? {
         if (code == IDEMPOTENCY_KEY_REUSED) return null

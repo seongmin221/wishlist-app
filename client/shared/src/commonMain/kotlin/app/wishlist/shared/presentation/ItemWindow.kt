@@ -41,7 +41,35 @@ internal data class ItemWindow(
             previousCursor = page.previousCursor, anchors = anchors + page.anchorCursors)
     }
 
+    /**
+     * A saved change of [item] (C8 [app.wishlist.shared.core.ItemChanges]): a held card is replaced when
+     * [member] (it still belongs to this scope) or removed when it left. A card not held is inserted only
+     * when its `createdAt DESC, id DESC` position falls inside this window (an edge with a cursor beyond it
+     * is outside: that card belongs to a page not read yet). [totalCount] follows the known membership change.
+     */
+    fun patch(item: WishlistItem, member: Boolean): ItemWindow {
+        val index = items.indexOfFirst { it.id == item.id }
+        if (index >= 0) {
+            if (member) return copy(items = items.toMutableList().also { it[index] = item })
+            return remove(item.id)
+        }
+        if (!member) return this
+        val position = items.indexOfFirst { newerFirst.compare(item, it) < 0 }.let { if (it < 0) items.size else it }
+        if (position == 0 && previousCursor != null) return this
+        if (position == items.size && nextCursor != null) return this
+        return copy(items = items.toMutableList().also { it.add(position, item) }, totalCount = totalCount?.plus(1))
+    }
+
+    /** A deleted (or departed) card leaves the window; unknown ids change nothing. */
+    fun remove(itemId: String): ItemWindow {
+        if (items.none { it.id == itemId }) return this
+        return copy(items = items.filter { it.id != itemId }, totalCount = totalCount?.let { maxOf(0, it - 1) })
+    }
+
     companion object {
         val Empty = ItemWindow(emptyList(), null, null, null, emptyMap())
+
+        /** The ITEM-02 order: `createdAt DESC, id DESC` (canonical UUID strings compare like UUIDs). */
+        private val newerFirst = compareByDescending<WishlistItem> { it.createdAt }.thenByDescending { it.id }
     }
 }
