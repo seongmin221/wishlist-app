@@ -1,5 +1,7 @@
 # 서버 연동 상태
 
+> 2026-12-06: 서버 B8(#24, 2026-10-24)·B10(#28, 2026-12-04) 병합을 반영해 CAT-05/06·PUR-05~08([계약](../server/candidate-move-deletion-api.md))과 ARC-01~09([계약](../server/archive-lifecycle-api.md))의 서버 열만 갱신했다. 클라이언트 연결은 C9·C11이다.
+>
 > 2026-10-27 C8 갱신: ITEM-04~08·MEDIA-01/02·PUR-01 SELECT를 Fake·Remote·MockEngine으로 구현했다. DEBUG FAKE / RELEASE UNAVAILABLE. Remote는 MockEngine 테스트로만 검증했고 실서버·Firebase·실기기는 미실행이다. C7 문서의 ITEM 번호 표기 오류는 [C8 기록](../../history/architecture/client/c8-item-mutations-implementation-2026-10-27.md#api-번호-정정)에서 정정했다.
 >
 > 2026-10-27 C5 PR B #22 develop 통합: 사진 공유 요소 전환은 API를 바꾸지 않아 이 표는 그대로다(#22 Draft OPEN).
@@ -100,25 +102,25 @@ FakeStore가 단독으로 생성 idempotency·최신 snapshot 재전송·삭제 
 | CAT-02 | B2 완료 | C5 | FAKE / UNAVAILABLE | 구현 · 404·itemCount | 구현 | 공통 계약 통과 | 미실행 |
 | CAT-03 | B2 완료 | C5 | FAKE / UNAVAILABLE | 구현 · receipt replay·20개·60초 5건·중복·`fields` | 구현 · Idempotency-Key·201/200·Retry-After | 공통 계약 통과 + Remote 전용 5개 | 미실행 |
 | CAT-04 | B2 완료 | C5 | FAKE / UNAVAILABLE | 구현 · version CAS·동일 내용 무변경·null 해제 | 구현 · 바뀐 필드만·명시적 null | 공통 계약 통과 + Remote 전용 | 미실행 |
-| CAT-05 | B8 미구현 | C9 | UNAVAILABLE / UNAVAILABLE | 미구현 | 미구현 · C9 | 미실행 | 미실행 |
-| CAT-06 | B8 미구현 | C9 | UNAVAILABLE / UNAVAILABLE | 미구현 | 미구현 · C9 | 미실행 | 미실행 |
+| CAT-05 | B8 완료 | C9 | UNAVAILABLE / UNAVAILABLE | 미구현 | 미구현 · C9 | 미실행 | 미실행 |
+| CAT-06 | B8 완료 | C9 | UNAVAILABLE / UNAVAILABLE | 미구현 | 미구현 · C9 | 미실행 | 미실행 |
 | PUR-01 | B3 완료 | C6 → C8 SELECT | FAKE / UNAVAILABLE | 구현 · SUMMARY 전체 재조회·활동순 · C8 SELECT(limit 30·cursor) | 구현 · `RemotePurposeRepository` | Fake/Remote 공통 계약·wire 테스트 | 미실행 |
 | PUR-02 | B3 완료 | C6 | FAKE / UNAVAILABLE | 구현 · receipt replay·30개·60초 10건 | 구현 · `RemotePurposeRepository` | Fake/Remote 공통 계약·wire 테스트 | 미실행 |
 | PUR-03 | B3 완료 | C6 | FAKE / UNAVAILABLE | 구현 · 동적 후보 수·allowedActions·목적 표시 | 구현 · `RemotePurposeRepository` | Fake/Remote 공통 계약·wire 테스트 | 미실행 |
 | PUR-04 | B3 완료 | C6 | FAKE / UNAVAILABLE | 구현 · version CAS·명시 null·편집 활동순 유지 | 구현 · `RemotePurposeRepository` | Fake/Remote 공통 계약·wire 테스트 | 미실행 |
-| PUR-05 | B8 미구현 | C9 | UNAVAILABLE / UNAVAILABLE | 미구현 | 미구현 · C9 | 미실행 | 미실행 |
-| PUR-06 | B8 미구현 | C9 | UNAVAILABLE / UNAVAILABLE | 미구현 | 미구현 · C9 | 미실행 | 미실행 |
-| PUR-07 | B8 미구현 | C9 | UNAVAILABLE / UNAVAILABLE | 미구현 | 미구현 · C9 | 미실행 | 미실행 |
-| PUR-08 | B8 미구현 | C9 | UNAVAILABLE / UNAVAILABLE | 미구현 | 미구현 · C9 | 미실행 | 미실행 |
-| ARC-01 | B10 미구현 | C11 | UNAVAILABLE / UNAVAILABLE | 미구현 | 미구현 · C11 | 미실행 | 미실행 |
-| ARC-02 | B10 미구현 | C11 | UNAVAILABLE / UNAVAILABLE | 미구현 | 미구현 · C11 | 미실행 | 미실행 |
-| ARC-03 | B10 미구현 | C11 | UNAVAILABLE / UNAVAILABLE | 미구현 | 미구현 · C11 | 미실행 | 미실행 |
-| ARC-04 | B10 미구현 | C11 | UNAVAILABLE / UNAVAILABLE | 미구현 | 미구현 · C11 | 미실행 | 미실행 |
-| ARC-05 | B10 미구현 | C11 | UNAVAILABLE / UNAVAILABLE | 미구현 | 미구현 · C11 | 미실행 | 미실행 |
-| ARC-06 | B10 미구현 | C11 | UNAVAILABLE / UNAVAILABLE | 미구현 | 미구현 · C11 | 미실행 | 미실행 |
-| ARC-07 | B10 미구현 | C11 | UNAVAILABLE / UNAVAILABLE | 미구현 | 미구현 · C11 | 미실행 | 미실행 |
-| ARC-08 | B10 미구현 | C11 | UNAVAILABLE / UNAVAILABLE | 미구현 | 미구현 · C11 | 미실행 | 미실행 |
-| ARC-09 | B10 미구현 | C11 | UNAVAILABLE / UNAVAILABLE | 미구현 | 미구현 · C11 | 미실행 | 미실행 |
+| PUR-05 | B8 완료 | C9 | UNAVAILABLE / UNAVAILABLE | 미구현 | 미구현 · C9 | 미실행 | 미실행 |
+| PUR-06 | B8 완료 | C9 | UNAVAILABLE / UNAVAILABLE | 미구현 | 미구현 · C9 | 미실행 | 미실행 |
+| PUR-07 | B8 완료 | C9 | UNAVAILABLE / UNAVAILABLE | 미구현 | 미구현 · C9 | 미실행 | 미실행 |
+| PUR-08 | B8 완료 | C9 | UNAVAILABLE / UNAVAILABLE | 미구현 | 미구현 · C9 | 미실행 | 미실행 |
+| ARC-01 | B10 완료 | C11 | UNAVAILABLE / UNAVAILABLE | 미구현 | 미구현 · C11 | 미실행 | 미실행 |
+| ARC-02 | B10 완료 | C11 | UNAVAILABLE / UNAVAILABLE | 미구현 | 미구현 · C11 | 미실행 | 미실행 |
+| ARC-03 | B10 완료 | C11 | UNAVAILABLE / UNAVAILABLE | 미구현 | 미구현 · C11 | 미실행 | 미실행 |
+| ARC-04 | B10 완료 | C11 | UNAVAILABLE / UNAVAILABLE | 미구현 | 미구현 · C11 | 미실행 | 미실행 |
+| ARC-05 | B10 완료 | C11 | UNAVAILABLE / UNAVAILABLE | 미구현 | 미구현 · C11 | 미실행 | 미실행 |
+| ARC-06 | B10 완료 | C11 | UNAVAILABLE / UNAVAILABLE | 미구현 | 미구현 · C11 | 미실행 | 미실행 |
+| ARC-07 | B10 완료 | C11 | UNAVAILABLE / UNAVAILABLE | 미구현 | 미구현 · C11 | 미실행 | 미실행 |
+| ARC-08 | B10 완료 | C11 | UNAVAILABLE / UNAVAILABLE | 미구현 | 미구현 · C11 | 미실행 | 미실행 |
+| ARC-09 | B10 완료 | C11 | UNAVAILABLE / UNAVAILABLE | 미구현 | 미구현 · C11 | 미실행 | 미실행 |
 | MEDIA-01 | B6 구현 | C8 | FAKE / UNAVAILABLE | 구현 · 15분 만료·10개 슬롯·replay·410/422/429 | 구현 · `RemoteMediaRepository`·signed PUT 별도 client | 공통 계약 11개 시나리오 + wire 테스트 통과 | 미실행 |
 | MEDIA-02 | B6 구현 | C8 | FAKE / UNAVAILABLE | 구현 · `JpegPhoto.verify`로 READY/FAILED·409 object missing | 구현 · `RemoteMediaRepository` | 공통 계약 통과 | 미실행 |
 
