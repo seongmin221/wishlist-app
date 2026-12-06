@@ -26,6 +26,7 @@ import app.wishlist.android.feature.detail.ItemDetailPresenterOwner
 import app.wishlist.android.feature.home.resolve
 import app.wishlist.shared.domain.ItemDraftRules
 import app.wishlist.shared.domain.PhotoDraft
+import app.wishlist.shared.presentation.DeletePhase
 import app.wishlist.shared.presentation.DetailNoticeKind
 import app.wishlist.shared.presentation.ItemDetailState
 
@@ -96,7 +97,9 @@ internal fun rememberItemEditHost(owner: ItemDetailPresenterOwner, state: ItemDe
     val asksDelete = state.delete != null && !state.deleted
     LaunchedEffect(asksDelete) {
         if (asksDelete) {
-            deleteConfirmed.value = false
+            // A screen composed again while the delete runs (rotation) keeps the 삭제 the user pressed: the presenter
+            // (in the ViewModel) is still DELETING, so a failure says the delete failed, not the impact read (PR #29 review).
+            deleteConfirmed.value = state.delete?.phase == DeletePhase.DELETING
             overlay.showDialogWhenPossible(delete)
         } else {
             overlay.dismissDialog(delete)

@@ -31,7 +31,7 @@ class PurposeHomePresenter internal constructor(
     private var started = false
     private var job: Job? = null
     private val reread = ChangeReread(scope) {
-        job?.join()
+        if (awaitReadInFlight { job }) return@ChangeReread
         if (started && observed.accountId != null) {
             fetch(quiet = true)
             job?.join()

@@ -269,7 +269,7 @@ private struct FillCardContent: View {
 }
 
 /// 대표 이미지: the picked photo's preview (spinner while it encodes or uploads; on failure "사진을 올리지
-/// 못했어요" with 되돌리기 / 다시 시도), the item's photo (tap to choose another), or the dashed
+/// 못했어요" with 되돌리기 / 다시 시도; once uploaded, 사진 변경), the item's photo (tap to choose another), or the dashed
 /// "사진 보관함에서 추가" area.
 private struct FillImageField: View {
     let owner: HomeFlowOwner
@@ -303,6 +303,11 @@ private struct FillImageField: View {
                         SmallPill(text: String(localized: "edit.photo.revert"), primary: false) { owner.revertFillPhoto() }
                         SmallPill(text: String(localized: "edit.photo.retry"), primary: true) { owner.retryFillPhoto() }
                     }
+                }
+                // Uploaded: another photo can still be chosen on this card (PR #29 review, like Android 사진 변경
+                // and the detail edit's pill). Busy and failed keep their own controls.
+                if layer == .ready {
+                    SmallPill(text: String(localized: "edit.photo.change"), primary: false, action: openPicker)
                 }
             } else if remotePhotoURL(item.product.imageUrl) != nil {
                 Button(action: openPicker) {

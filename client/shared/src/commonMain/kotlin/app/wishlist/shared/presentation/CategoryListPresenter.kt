@@ -101,7 +101,7 @@ class CategoryListPresenter internal constructor(
     private var moreJob: Job? = null
     private var newerJob: Job? = null
     private val headerReread = ChangeReread(scope) {
-        headerJob?.join()
+        if (awaitReadInFlight { headerJob }) return@ChangeReread
         if (hint != null && !mutableState.value.gone) {
             fetchHeader(userRefresh = false, quiet = true)
             headerJob?.join()

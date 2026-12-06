@@ -138,6 +138,18 @@ internal fun FillFlowScreen(
         delay(FILL_SLIDE_MILLIS.toLong())
         locked = false
     }
+    // Any change of the card in front (saved, reanalyzed, skipped) slides: the buttons stay locked for the 320 so a
+    // tap cannot reach a card not yet seen (PR #29 review, like iOS). A screen composed again (rotation) does not lock.
+    var shownCardId by remember { mutableStateOf(current?.item?.id) }
+    LaunchedEffect(current?.item?.id) {
+        val before = shownCardId
+        val now = current?.item?.id
+        shownCardId = now
+        if (before == null || now == null || before == now) return@LaunchedEffect
+        locked = true
+        delay(FILL_SLIDE_MILLIS.toLong())
+        locked = false
+    }
     val busy = state.saving || state.reanalyzing
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -201,8 +213,10 @@ internal fun FillFlowScreen(
                         onName = presenter::setFillName,
                         onCategory = { sheets.openCategory(shown.item.id, state.fill?.category?.id) },
                         onReanalyze = {
-                            hideKeyboard()
-                            presenter.reanalyze()
+                            if (!locked) {
+                                hideKeyboard()
+                                presenter.reanalyze()
+                            }
                         },
                     )
                 }

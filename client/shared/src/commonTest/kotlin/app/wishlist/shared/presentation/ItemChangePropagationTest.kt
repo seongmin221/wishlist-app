@@ -109,6 +109,73 @@ class ItemChangePropagationTest {
         } finally { presenter.close() }
     }
 
+    /**
+     * PR #29 review: a user refresh made while a change re-read waits for the header read in flight is not
+     * cancelled by that re-read (the refresh already sees the change), so its failure shows and loading ends.
+     */
+    @Test fun aRefreshWhileTheReReadWaitsIsNotCancelledByIt() = runTest {
+        val session = MutableAuthSession().apply { changeAccount("A") }
+        val bus = Bus(session)
+        val purposes = ScriptedPurposes()
+        val pages = Script<ItemPage> { ok(ItemPage(emptyList(), 0, null)) }
+        val items = object : ItemListRepository {
+            override suspend fun byCategory(categoryId: String, cursor: String?, limit: Int) = error("wrong scope")
+            override suspend fun byPurpose(purposeId: String, cursor: String?, limit: Int) = pages.next(purposeId to cursor)
+            override suspend fun byPurposeAround(purposeId: String, anchor: String, before: Int, after: Int) = pages.next(purposeId to anchor)
+        }
+        val presenter = PurposeDetailPresenter(purposes, items, session, StandardTestDispatcher(testScheduler), bus.changes.events)
+        try {
+            pages.answer(page(2, 3, total = 2))
+            presenter.load(purposeId); advanceUntilIdle()
+            purposes.details.hold()
+            presenter.refresh(); advanceUntilIdle()           // header read H1 in flight
+            bus.updated(card(2, purpose = purposeId)); advanceUntilIdle() // the re-read waits for H1
+            val second = purposes.details.hold()
+            presenter.refresh(); advanceUntilIdle()           // H1 cancelled, the user's H2 in flight
+            second.complete(fail(ErrorKind.NETWORK)); advanceUntilIdle()
+            assertEquals(3, purposes.details.calls.size)        // load, H1, H2: no quiet read on top of H2
+            assertFalse(presenter.state.value.loading)
+            assertEquals(ErrorKind.NETWORK, presenter.state.value.error?.kind)
+        } finally { presenter.close() }
+    }
+
+    @Test fun aPurposeTabRefreshWhileTheReReadWaitsIsNotCancelledByIt() = runTest {
+        val session = MutableAuthSession().apply { changeAccount("A") }
+        val bus = Bus(session)
+        val purposes = ScriptedPurposes()
+        val presenter = PurposeHomePresenter(purposes, session, StandardTestDispatcher(testScheduler), bus.changes.events)
+        try {
+            presenter.load(); advanceUntilIdle()
+            purposes.summaries.hold()
+            presenter.refresh(); advanceUntilIdle()
+            bus.updated(card(1)); advanceUntilIdle()
+            val second = purposes.summaries.hold()
+            presenter.refresh(); advanceUntilIdle()
+            second.complete(fail(ErrorKind.NETWORK)); advanceUntilIdle()
+            assertEquals(3, purposes.summaries.calls.size)
+            assertFalse(presenter.state.value.loading)
+        } finally { presenter.close() }
+    }
+
+    @Test fun aCategoryListRefreshWhileTheReReadWaitsIsNotCancelledByIt() = runTest {
+        val session = MutableAuthSession().apply { changeAccount("A") }
+        val bus = Bus(session)
+        val categories = ScriptedCategories()
+        val list = ScriptedItemList()
+        val presenter = CategoryListPresenter(categories, list, session, StandardTestDispatcher(testScheduler), bus.changes.events)
+        try {
+            list.pages.answer(ok(ItemPage(listOf(card(2), card(3)), 2, null)))
+            presenter.load(headphones); advanceUntilIdle()
+            categories.catalog.hold()
+            presenter.refresh(); advanceUntilIdle()
+            bus.updated(card(1)); advanceUntilIdle()
+            val second = categories.catalog.hold()
+            presenter.refresh(); advanceUntilIdle()
+            second.complete(ok(catalog(fashion, digital))); advanceUntilIdle()
+            assertEquals(3, categories.catalog.calls.size)
+        } finally { presenter.close() }
+    }
+
     @Test fun purposeTabReReadsItsSummaryOncePerBurstAndOnlyAfterLoad() = runTest {
         val session = MutableAuthSession().apply { changeAccount("A") }
         val bus = Bus(session)

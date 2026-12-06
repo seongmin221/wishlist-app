@@ -45,7 +45,7 @@ class PurposeDetailPresenter internal constructor(
     private var appendJob: Job? = null
     private var newerJob: Job? = null
     private val headerReread = ChangeReread(scope) {
-        headerJob?.join()
+        if (awaitReadInFlight { headerJob }) return@ChangeReread
         if (id != null && !mutable.value.gone) {
             fetchHeader(quiet = true)
             headerJob?.join()

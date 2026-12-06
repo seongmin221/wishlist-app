@@ -38,3 +38,14 @@ internal class ChangeReread(private val scope: CoroutineScope, private val read:
         again = false
     }
 }
+
+/**
+ * Waits out the read in flight ([current]). True when, meanwhile, another read took its place (a user refresh):
+ * that read started after the change and already sees it, and a quiet re-read now would cancel it (PR #29 review).
+ */
+internal suspend fun awaitReadInFlight(current: () -> Job?): Boolean {
+    val before = current() ?: return false
+    before.join()
+    val now = current()
+    return now != null && now !== before
+}

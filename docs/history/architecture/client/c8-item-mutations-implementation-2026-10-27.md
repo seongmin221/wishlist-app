@@ -229,6 +229,16 @@ PR head `6b195ba`(develop `52c49ba` 위로 rebase한 뒤) 위에 고친 작업�
 - **에뮬레이터 확인(2026-12-06, 새 API 36 AVD, DEBUG Fake, 실기기 아님):** 정보 보완 카드에서 사진 선택 뒤 회전, 업로드 실패(`failItem MEDIA_01`) 뒤 회전 모두 미리보기와 `다시 시도`·`되돌리기`가 남았고, 회전 뒤 `다시 시도`로 업로드가 끝났다. 회전마다 Activity가 다시 만들어진 것을 `wm_on_create_called`로 확인했다. `holdPhoto 8000` 중 `건너뛰기` 뒤 다음 카드에 사진이 붙지 않았다.
 - **검증:** `:shared:allTests` Android host 998·iOS simulator 995, `:android:testDebugUnitTest`/`testReleaseUnitTest` 314/314, 실패·skip 0. iOS XCTest·빌드는 수동 CI(`client-checks`)로 확인한다.
 
+### PR #29 세 번째 자동 리뷰 반영 (2026-12-06)
+
+`eafadf2` 기준 재리뷰는 앞선 P2 3건이 모두 해결됐다고 확인했고, P2 4건을 새로 냈다. 모두 맞는 지적이어서 고쳤다. 리뷰를 다시 돌리지 않고 테스트와 CI로 확인한 뒤 병합하기로 했다(사용자 결정).
+
+- **[P2] iOS 정보 보완 카드 사진 변경:** 고른 사진의 업로드가 끝난(`.ready`) 미리보기 아래에 `사진 변경` pill을 두어 `openPicker`를 연다. Android `사진 변경`, iOS 상세 편집과 같다.
+- **[P2] Android 카드 전환 중 버튼 잠금:** 앞 카드 id가 바뀌면(저장·재분석·건너뛰기) 320ms 동안 `건너뛰기`·`저장하고 다음`·`다시 분석하기`를 막는다(iOS와 같음). 회전으로 화면이 다시 그려질 때는 잠그지 않는다. `다시 분석하기`도 잠금을 보게 했다.
+- **[P2] Android 삭제 중 회전 뒤 실패 문구:** 삭제 확인이 다시 열릴 때 Presenter가 `DELETING`이면 `삭제`를 누른 것으로 본다. 회전 뒤 ITEM-05 실패도 "지우지 못했어요"다.
+- **[P2] 변경 알림 재조회와 사용자 새로고침:** `ChangeReread`가 진행 중 읽기를 기다리는 사이 다른 읽기(사용자 새로고침)가 시작됐으면 조용한 재조회를 건너뛴다(`awaitReadInFlight`). 목적 상세·목적 탭·카테고리 목록에 같게 적용했다. `ItemChangePropagationTest`의 세 테스트가 고치기 전 4번째 조회로 실패하는 것을 확인했다.
+- **검증:** `:shared:allTests` Android host 1001·iOS simulator 998, `:android:testDebugUnitTest`/`testReleaseUnitTest` 314/314, `:android:lintDebug` 0 errors / 27 warnings(이전과 같음), `:android:assembleDebug` 성공. iOS `xcodebuild test`(iPhone 17 Pro 시뮬레이터, `CODE_SIGNING_ALLOWED=NO`) 347 tests, TEST SUCCEEDED. Android 잠금·삭제 문구는 Compose 화면 상태라 단위 테스트를 더하지 않았고 기기 확인도 하지 않았다.
+
 ### 기기·시뮬레이터 확인
 
 - **Android(Pixel 5 API 30 복제 AVD, `emulator-5580`, DEBUG Fake):** ⋯ 메뉴, 편집·저장(카테고리·목적 시트), 더티 취소→버리기 확인, 목적 시트 선택·해제·새로 만들기, 회전된 EXIF JPEG 선택→업로드→DEBUG media host 표시(회전이 픽셀에 반영됨), `고른 사진 빼기`, MEDIA-01 실제 Fake 실패→`다시 시도`→저장, ITEM-04 실패(`SAVE_FAILED`)·409(`CHANGED_ELSEWHERE`, 입력한 이름 유지), 삭제·삭제 실패, 분석 중 삭제만, 정보 보완→ITEM-07로 READY, `다시 분석`→분석 중, 연속 처리 확정·보류·`변경`·ITEM-08 실패 복귀·마지막 결정 저장 중·요약, 보완 오류·사진·다시 분석·요약. C5 카드→상세→뒤로 동작을 C8 이전 `8817789`와 같은 시드로 비교해 차이가 없음을 확인했다.
